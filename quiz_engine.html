@@ -1936,6 +1936,45 @@ SUBTOPIC_BANK["inverse-functions"] = {
     return { prompt: `f(x) = ${a}x ${pm(b)}. Find f⁻¹(x).`, answer: <>f⁻¹(x) = <Frac n={<>x {pm(-b)}</>} d={a} /></> };
   },
 };
+SUBTOPIC_BANK["inverse-functions-nonlinear"] = {
+  topic: "Inverse Functions", title: "Find the inverse of a non-linear function", marks: 3,
+  // Reciprocal (a/x + b), cube, square root, square (with x >= 0) and
+  // (cx + a)/(x + b) (rearranged with x on both sides).
+  build(rng) {
+    const kind = pick(rng, ["recip", "recip", "cube", "root", "square", "frac", "frac"]);
+    const nz = (lo, hi) => { let v; do { v = seededInt(rng, lo, hi); } while (v === 0); return v; };
+    const ask = (fn, ans, extra) => ({
+      prompt: <>f(x) = {fn}{extra ? <> {extra}</> : null}. Find f⁻¹(x).</>,
+      answer: <>f⁻¹(x) = {ans}</>,
+    });
+    if (kind === "recip") {
+      const a = seededInt(rng, 2, 9), b = pick(rng, [0, nz(-6, 6), nz(-6, 6)]);
+      return ask(<><Frac n={a} d="x" />{b === 0 ? "" : ` ${pm(b)}`}</>,
+        b === 0 ? <><Frac n={a} d="x" /> (the function is its own inverse)</> : <><Frac n={a} d={<>x {pm(-b)}</>} /></>,
+        "for x ≠ 0");
+    }
+    if (kind === "cube") {
+      const a = pick(rng, [1, 1, 2, 3, 4, 5]), b = nz(-9, 9);
+      const fn = <>{a === 1 ? "" : a}x³ {pm(b)}</>;
+      return ask(fn, a === 1 ? <>∛(x {pm(-b)})</> : <>∛(<Frac n={<>x {pm(-b)}</>} d={a} />)</>);
+    }
+    if (kind === "root") {
+      const a = nz(-9, 9);
+      return ask(<>√(x {pm(a)})</>, <>x² {pm(-a)}</>, <>for x ≥ {-a}</>);
+    }
+    if (kind === "square") {
+      const b = nz(-9, 9);
+      return ask(<>x² {pm(b)}</>, <>√(x {pm(-b)})</>, "for x ≥ 0");
+    }
+    let a, b, c;
+    do { c = seededInt(rng, 1, 4); a = nz(-6, 6); b = nz(-6, 6); } while (a === b * c);
+    const top = <>{coefX(c)} {pm(a)}</>;
+    return {
+      prompt: <>f(x) = <Frac n={top} d={<>x {pm(b)}</>} />. Find f⁻¹(x).</>,
+      answer: <>y(x {pm(b)}) = {coefX(c)} {pm(a)}, so x(y {pm(-c)}) = {a} {pmX(-b, "y")}. f⁻¹(x) = <Frac n={<>{a} {pmX(-b, "x")}</>} d={<>x {pm(-c)}</>} /></>,
+    };
+  },
+};
 SUBTOPIC_BANK["changing-subject-expand"] = {
   topic: "Changing the Subject", title: "Change the subject (expand first)", marks: 2,
   build(rng) {
@@ -2384,25 +2423,42 @@ SUBTOPIC_BANK["indices-fractional"] = {
 /* Week 4: Bounds (Introduction, ×÷, Suitable Degree of Accuracy) */
 SUBTOPIC_BANK["bounds-intro"] = {
   topic: "Bounds", title: "Upper and lower bounds of a rounded value", marks: 2,
+  // The value is always a multiple of the rounding step, so it really could
+  // have been rounded to that step. Steps: 0.1, 1, 5 or 10 (whole numbers and
+  // nearest 5 / nearest 10 are the common ones).
   build(rng) {
-    const val = seededInt(rng, 5, 50) * pick(rng, [0.1, 1, 10]);
-    const dp = val < 1 ? 1 : 0;
-    const step = val < 1 ? 0.1 : (pick(rng, [1, 10]));
+    const step = pick(rng, [0.1, 1, 1, 5, 5, 10, 10]);
+    const k = step === 0.1 ? seededInt(rng, 5, 50) : step === 1 ? seededInt(rng, 5, 99) : step === 5 ? seededInt(rng, 2, 40) : seededInt(rng, 2, 30);
+    const val = step === 0.1 ? k / 10 : k * step;
     const half = step / 2;
+    const dp = step === 0.1 ? 1 : 0;
+    const bdp = step === 0.1 ? 2 : step === 1 || step === 5 ? 1 : 0;
+    const unit = pick(rng, ["cm", "m", "kg", "mm"]);
+    const noun = { cm: "length", m: "length", mm: "length", kg: "mass" }[unit];
+    const stepTxt = step === 1 ? "whole number" : String(step) + " " + unit;
     return {
-      prompt: `A length is measured as ${val.toFixed(dp)} cm, correct to the nearest ${step} cm. Write down the upper and lower bounds of the length.`,
-      answer: `Lower bound = ${(val - half).toFixed(dp + 1)} cm; Upper bound = ${(val + half).toFixed(dp + 1)} cm`,
+      prompt: `A ${noun} is measured as ${val.toFixed(dp)} ${unit}, correct to the nearest ${stepTxt}. Write down the upper and lower bounds of the ${noun}.`,
+      answer: `Lower bound = ${(val - half).toFixed(bdp)} ${unit}; Upper bound = ${(val + half).toFixed(bdp)} ${unit}`,
     };
   },
 };
 SUBTOPIC_BANK["bounds-multiply"] = {
   topic: "Bounds", title: "Bounds of a product or quotient", marks: 3,
+  // A and B are each rounded to the nearest whole number, 5 or 10 (and are
+  // multiples of that step).
   build(rng) {
-    const a = seededInt(rng, 5, 20), b = seededInt(rng, 3, 15);
-    const aU = a + 0.5, aL = a - 0.5, bU = b + 0.5, bL = b - 0.5;
+    const mk = () => {
+      const step = pick(rng, [1, 5, 10]);
+      const v = step === 1 ? seededInt(rng, 5, 20) : step === 5 ? 5 * seededInt(rng, 2, 12) : 10 * seededInt(rng, 2, 10);
+      return { v, step };
+    };
+    const A = mk(), B = mk();
+    const desc = (st) => (st === 1 ? "the nearest whole number" : `the nearest ${st}`);
+    const aU = A.v + A.step / 2, bU = B.v + B.step / 2;
+    const prod = aU * bU;
     return {
-      prompt: `A = ${a} correct to the nearest whole number. B = ${b} correct to the nearest whole number. Work out the upper bound of A × B.`,
-      answer: `Upper bound = ${aU} × ${bU} = ${(aU * bU).toFixed(2)}`,
+      prompt: `A = ${A.v} correct to ${desc(A.step)}. B = ${B.v} correct to ${desc(B.step)}. Work out the upper bound of A × B.`,
+      answer: `Upper bound = ${aU} × ${bU} = ${Number.isInteger(prod) ? prod : prod.toFixed(2)}`,
     };
   },
 };
@@ -4725,7 +4781,7 @@ const SET1_WEEKS = {
     "iteration-rearrange-first", "algebraic-fractions-simplify-basic", "algebraic-fractions-addsub-diffvars",
   ],
   "HT1 · Week 7 (W/B 19/10/26) — Evaluating Functions, Inverse & Composite Functions, Graph Transformations": [
-    "functions-substitution-solving", "inverse-functions", "composite-functions", "curve-transform-translate",
+    "functions-substitution-solving", "inverse-functions", "inverse-functions-nonlinear", "composite-functions", "curve-transform-translate",
   ],
   "HT2 · Week 3 (W/B 23/11/26) — Speed-Time Graphs, Vectors (W1)": [
     "distance-time-graph-read", "vectors-column-arithmetic",
@@ -4931,7 +4987,7 @@ const Y10_SET1_WEEKS = {
     "algebraic-fractions-solve-equation", "functions-substitution-solving", "functions-substitute-expression", "solve-function-equation", "composite-functions",
   ],
   "HT6 · Week 2 (W/B 14/06/27) — Functions (W2)": [
-    "composite-functions", "inverse-functions", "solve-function-equation",
+    "composite-functions", "inverse-functions", "inverse-functions-nonlinear", "solve-function-equation",
   ],
 };
 
@@ -11733,6 +11789,7 @@ const SPARX_GCSE = {
   "inequality-list-integers": "U759",
   "inequality-quadratic-solve": "U133",
   "inverse-functions": "U996",
+  "inverse-functions-nonlinear": "U996",
   "inverse-proportion": "U138",
   "iteration-rearrange-first": "U168",
   "iterations-fixed-point": "U434",
@@ -12828,6 +12885,7 @@ SUBTOPIC_TO_SPEC["dual-bar-chart-read"] = SUBTOPIC_TO_SPEC["bar-chart-read-frequ
 SUBTOPIC_TO_SPEC["pictogram-read"] = SUBTOPIC_TO_SPEC["bar-chart-read-frequency"];
 SUBTOPIC_TO_SPEC["stem-and-leaf-read"] = SUBTOPIC_TO_SPEC["bar-chart-read-frequency"];
 SUBTOPIC_TO_SPEC["symmetry-lines-only"] = SUBTOPIC_TO_SPEC["symmetry-lines-rotation"];
+SUBTOPIC_TO_SPEC["inverse-functions-nonlinear"] = SUBTOPIC_TO_SPEC["inverse-functions"];
 SUBTOPIC_TO_SPEC["percent-increase-decrease-easy"] = SUBTOPIC_TO_SPEC["percent-increase-decrease"];
 SUBTOPIC_TO_SPEC["changing-subject-one-step"] = SUBTOPIC_TO_SPEC["rearrange-square-root"];
 SUBTOPIC_TO_SPEC["changing-subject-two-step"] = SUBTOPIC_TO_SPEC["rearrange-square-root"];
@@ -13943,7 +14001,7 @@ function QuizEngine() {
   };
   const [folds, setFolds] = useState({});
   const toggleFold = (k) => setFolds((f) => ({ ...f, [k]: !f[k] }));
-  const [libShowAll, setLibShowAll] = useState(false);
+  const [libShowAll, setLibShowAll] = useState(true); // saved quizzes start on every class; the button narrows to the chosen class
   const [saveOpen, setSaveOpen] = useState(false);
   const [libActiveId, setLibActiveId] = useState(null);
   const [libClasses, setLibClasses] = useState(true);
@@ -15286,7 +15344,7 @@ function QuizEngine() {
                   <button type="button" className={btnCls({ sm: true, active: libMine })} aria-pressed={libMine} onClick={() => setLibMine((m) => !m)}>My quizzes</button>
                 )}
                 {classCode && libClasses && !libMine && (
-                  <button type="button" className={btnCls({ sm: true, active: libShowAll })} aria-pressed={libShowAll} onClick={() => setLibShowAll((a) => !a)}>All classes</button>
+                  <button type="button" className={btnCls({ sm: true, active: libShowAll })} aria-pressed={libShowAll} onClick={() => setLibShowAll((a) => !a)} title={libShowAll ? `Show only ${classLabel(classCode)}` : "Show every class"}>All classes</button>
                 )}
                 {(!teacherMode || teacher) && (
                   <button type="button" className={btnCls({ sm: true, primary: true })} onClick={() => setSaveOpen((o) => !o)} disabled={!currentCode}>Save this quiz</button>
@@ -16071,6 +16129,9 @@ const SPEED_CHECKS = [
 ];
 
 ReactDOM.createRoot(document.getElementById("root")).render(<QuizEngine />);
+
+
+
 
 
 
