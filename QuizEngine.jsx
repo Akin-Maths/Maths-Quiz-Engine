@@ -4840,7 +4840,7 @@ const FOUNDATION_WEEKS = {
     "percent-of-amount", "percent-one-of-another",
   ],
   "HT2 · Week 4 (W/B 30/11/26) — Percentage Change, Reverse Percentages": [
-    "percent-compound-increase", "percent-reverse",
+    "percent-compound-increase", "percent-reverse", "percent-reverse-noncalc",
   ],
   "HT2 · Week 5 (W/B 07/12/26) — Compound & Simple Interest, Indices and Standard Form": [
     "percent-simple-interest", "powers-laws-multiply", "sf-large-to-sf",
@@ -4977,7 +4977,7 @@ const Y10_SET1_WEEKS = {
     "algebraic-fractions-simplify-basic", "algebraic-fractions-muldiv", "algebraic-fractions-addsub", "algebraic-fractions-simplify-factorise", "algebraic-fractions-divide", "algebraic-fractions-addsub-diffvars",
   ],
   "HT6 · Week 1 (W/B 07/06/27) — Algebraic Fractions (W2), Functions (W1)": [
-    "algebraic-fractions-solve-equation", "functions-substitution-solving", "functions-substitute-expression", "solve-function-equation", "composite-functions",
+    "algebraic-fractions-solve-equation", "functions-substitution-solving", "functions-substitute-expression", "solve-function-equation", "composite-functions", "composite-functions-expression",
   ],
   "HT6 · Week 2 (W/B 14/06/27) — Functions (W2)": [
     "composite-functions", "composite-functions-expression", "inverse-functions", "inverse-functions-nonlinear", "solve-function-equation",
@@ -5115,7 +5115,7 @@ const Y10_SET3_WEEKS = {
     "compound-measures-calc", "percent-of-amount", "percent-one-of-another", "percent-simple-interest",
   ],
   "HT2 · Week 5 (W/B 07/12/26) — Percentages (W2)": [
-    "percent-compound-increase", "percent-reverse", "percent-reverse-after-increase",
+    "percent-compound-increase", "percent-reverse", "percent-reverse-noncalc", "percent-reverse-after-increase",
   ],
   "HT3 · Week 1 (W/B 04/01/27) — Algebra basics (W1)": [
     "algebraic-notation-write", "collect-like-terms-multi",
@@ -5309,7 +5309,7 @@ const Y8_WEEKS = {
   "Spring · Week 4 (W/B 25/01/27) — Equations and inequalities (W2)": ["inequality-list-integers", "inequality-from-number-line", "inequality-double-sided", "ineq-represent-number-line", "inequality-linear-twostep", "inequality-both-sides"],
   "Spring · Week 5 (W/B 01/02/27) — Percentages (W1)": ["fdp-percent-to-decimal", "percent-of-amount", "percent-multiplier", "percent-increase-decrease"],
   "Spring · Week 6 (W/B 08/02/27) — Percentages (W2)": ["percent-multiplier", "percent-one-of-another", "percent-change-find", "percent-compound-increase"],
-  "Spring · Week 7 (W/B 22/02/27) — Percentages (W3)": ["percent-change-find", "percent-reverse", "percent-reverse-after-increase", "percent-simple-interest"],
+  "Spring · Week 7 (W/B 22/02/27) — Percentages (W3)": ["percent-change-find", "percent-reverse", "percent-reverse-noncalc", "percent-reverse-after-increase", "percent-simple-interest"],
   "Spring · Week 8 (W/B 01/03/27) — Indices (W1)": ["index-notation-evaluate", "algebraic-notation-index-form", "indices-simplify-algebra", "powers-laws-multiply", "indices-divide-same-base"],
   "Spring · Week 9 (W/B 08/03/27) — Indices (W2)": ["indices-simplify-algebra", "indices-power-of-a-power", "indices-negative", "indices-fractional", "roots-evaluate"],
   "Spring · Week 10 (W/B 15/03/27) — Standard form": ["sf-large-to-sf", "sf-small-to-sf", "sf-large-to-ordinary", "sf-small-to-ordinary", "sf-compare-order"],
@@ -5339,7 +5339,7 @@ const Y9_SET1_WEEKS = {
   "HT1 · Week 3 (W/B 21/09/26) — Ratio and Proportion (W2)": ["ratio-one-to-n", "ratio-share-amount", "ratio-quantity-one-part-given", "ratio-quantity-difference-given", "ratio-combine-two", "direct-proportion"],
   "HT1 · Week 4 (W/B 28/09/26) — Ratio and Proportion (W3)": ["currency-convert", "multiplicative-recipe-scaling", "inverse-proportion", "multiplicative-best-value", "ratio-to-fraction"],
   "HT1 · Week 5 (W/B 05/10/26) — Percentages (W1)": ["percent-of-amount", "percent-one-of-another", "percent-increase-decrease", "percent-change-find"],
-  "HT1 · Week 6 (W/B 12/10/26) — Percentages (W2)": ["percent-multiplier", "percent-reverse", "percent-simple-interest", "percent-compound-increase"],
+  "HT1 · Week 6 (W/B 12/10/26) — Percentages (W2)": ["percent-multiplier", "percent-reverse", "percent-reverse-noncalc", "percent-simple-interest", "percent-compound-increase"],
   "HT1 · Week 7 (W/B 19/10/26) — Expand, Factorise and Simplify (W1)": ["collect-like-terms-multi", "multiply-algebraic-terms", "eb-single-pos", "eb-single-neg", "eb-single-term-outside", "eb-double-pos"],
   "HT2 · Week 1 (W/B 09/11/26) — Expand, Factorise and Simplify (W2), Equations and Sequences (W1)": ["fac-common-algebraic", "solve-one-step-equation", "fac-quadratic", "solve-two-step-equation", "fac-dots", "fac-quadratic-agt1"],
   "HT2 · Week 2 (W/B 16/11/26) — Equations and Sequences (W2)": ["solve-two-step-equation", "solve-linear-brackets", "solve-equation-both-sides-brackets", "seq-continue-linear", "seq-term-to-term-rule", "find-nth-term-linear"],
@@ -6544,6 +6544,39 @@ SUBTOPIC_BANK["percent-simple-interest"] = {
       prompt: `£${P} is invested at ${r}% simple interest per year for ${t} years. Work out the total value of the investment at the end of ${t} years.`,
       answer: `Interest = £${P} × ${r}% × ${t} = £${interest}. Total = £${P} + £${interest} = £${total}`,
     };
+  },
+};
+SUBTOPIC_BANK["percent-reverse-noncalc"] = {
+  topic: "Percentages", title: "Reverse percentage (non-calculator)", marks: 3,
+  // Friendly percentages only (the new value is 90/80/75/70/60% or 120/125/150%
+  // of the original) and an original that is a multiple of 20, so every step
+  // is a clean mental division: find 10% (or 25%), then scale up to 100%.
+  build(rng) {
+    const dec = pick(rng, [true, false]);
+    const r = dec ? pick(rng, [10, 20, 25, 30, 40]) : pick(rng, [20, 25, 50]);
+    const N = dec ? 100 - r : 100 + r;
+    const original = 20 * seededInt(rng, 2, 30);
+    const now = (original * N) / 100;
+    const money = pick(rng, [true, true, false]);
+    const fmt = (v) => (money ? `£${v}` : `${v}`);
+    const item = pick(rng, ["jacket", "pair of trainers", "games console", "bike", "coat", "watch"]);
+    let prompt;
+    if (money) {
+      prompt = dec
+        ? `A ${item} is reduced by ${r}% in a sale. The sale price is ${fmt(now)}. Work out the original price. You must not use a calculator.`
+        : `The price of a ${item} is increased by ${r}%. The new price is ${fmt(now)}. Work out the price before the increase. You must not use a calculator.`;
+    } else {
+      const grp = pick(rng, ["students at a school", "members of a club", "fans at a match"]);
+      prompt = dec
+        ? `The number of ${grp} falls by ${r}% to ${now}. How many were there originally? You must not use a calculator.`
+        : `The number of ${grp} rises by ${r}% to ${now}. How many were there originally? You must not use a calculator.`;
+    }
+    // Find a friendly chunk of the original (10%, 20%, 25% or 50%), then scale to 100%.
+    const unitFor = { 90: [10, 9, 10], 80: [10, 8, 10], 70: [10, 7, 10], 60: [10, 6, 10], 75: [25, 3, 4], 125: [25, 5, 4], 120: [20, 6, 5], 150: [50, 3, 2] };
+    const [up, parts, scale] = unitFor[N];
+    const u = now / parts;
+    const working = `${N}% = ${fmt(now)}, so ${up}% = ${fmt(now)} ÷ ${parts} = ${fmt(u)}, and 100% = ${fmt(u)} × ${scale} = ${fmt(original)}`;
+    return { prompt, answer: working };
   },
 };
 SUBTOPIC_BANK["percent-reverse-after-increase"] = {
@@ -11834,6 +11867,7 @@ const SPARX_GCSE = {
   "percent-of-amount-mental": "U554",
   "percent-one-of-another": "U925",
   "percent-reverse": "U286",
+  "percent-reverse-noncalc": "U286",
   "percent-reverse-after-increase": "U286",
   "percent-simple-interest": "U533",
   "percentage-to-ratio": "U176",
@@ -12216,6 +12250,7 @@ const SPARX_KS3 = {
   "percent-of-amount-mental": "M437",
   "percent-one-of-another": "M235",
   "percent-reverse": "M528",
+  "percent-reverse-noncalc": "M528",
   "percent-reverse-after-increase": "M528",
   "percentage-to-ratio": "M267",
   "perimeter-polygon-calc": "M635",
@@ -12881,6 +12916,7 @@ SUBTOPIC_TO_SPEC["stem-and-leaf-read"] = SUBTOPIC_TO_SPEC["bar-chart-read-freque
 SUBTOPIC_TO_SPEC["symmetry-lines-only"] = SUBTOPIC_TO_SPEC["symmetry-lines-rotation"];
 SUBTOPIC_TO_SPEC["inverse-functions-nonlinear"] = SUBTOPIC_TO_SPEC["inverse-functions"];
 SUBTOPIC_TO_SPEC["composite-functions-expression"] = SUBTOPIC_TO_SPEC["composite-functions"];
+SUBTOPIC_TO_SPEC["percent-reverse-noncalc"] = SUBTOPIC_TO_SPEC["percent-reverse"];
 SUBTOPIC_TO_SPEC["percent-increase-decrease-easy"] = SUBTOPIC_TO_SPEC["percent-increase-decrease"];
 SUBTOPIC_TO_SPEC["changing-subject-one-step"] = SUBTOPIC_TO_SPEC["rearrange-square-root"];
 SUBTOPIC_TO_SPEC["changing-subject-two-step"] = SUBTOPIC_TO_SPEC["rearrange-square-root"];
