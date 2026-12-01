@@ -6617,12 +6617,12 @@ SUBTOPIC_BANK["percent-of-amount-noncalc"] = {
 };
 SUBTOPIC_BANK["percent-reverse-noncalc"] = {
   topic: "Percentages", title: "Reverse percentage (non-calculator)", marks: 3,
-  // Friendly percentages only (the new value is 90/80/75/70/60% or 120/125/150%
+  // Friendly percentages only (the new value is 90/80/75/70/60/50% or 110/120%
   // of the original) and a small original (40 to 160, a multiple of 20), so every step
   // is a clean mental division: find 10% (or 25%), then scale up to 100%.
   build(rng) {
     const dec = pick(rng, [true, false]);
-    const r = dec ? pick(rng, [10, 20, 25, 30, 40]) : pick(rng, [20, 25, 50]);
+    const r = dec ? pick(rng, [10, 20, 25, 30, 40, 50]) : pick(rng, [10, 20]); // decrease: multiples of 10 or 25; increase: 10% or 20% only
     const N = dec ? 100 - r : 100 + r;
     const original = 20 * seededInt(rng, 2, 8); // kept small: the skill is the method, not the arithmetic
     const now = (original * N) / 100;
@@ -6641,7 +6641,7 @@ SUBTOPIC_BANK["percent-reverse-noncalc"] = {
         : `The number of ${grp} rises by ${r}% to ${now}. How many were there originally? You must not use a calculator.`;
     }
     // Find a friendly chunk of the original (10%, 20%, 25% or 50%), then scale to 100%.
-    const unitFor = { 90: [10, 9, 10], 80: [10, 8, 10], 70: [10, 7, 10], 60: [10, 6, 10], 75: [25, 3, 4], 125: [25, 5, 4], 120: [20, 6, 5], 150: [50, 3, 2] };
+    const unitFor = { 110: [10, 11, 10], 50: [10, 5, 10], 90: [10, 9, 10], 80: [10, 8, 10], 70: [10, 7, 10], 60: [10, 6, 10], 75: [25, 3, 4], 125: [25, 5, 4], 120: [20, 6, 5], 150: [50, 3, 2] };
     const [up, parts, scale] = unitFor[N];
     const u = now / parts;
     const working = `${N}% = ${fmt(now)}, so ${up}% = ${fmt(now)} ÷ ${parts} = ${fmt(u)}, and 100% = ${fmt(u)} × ${scale} = ${fmt(original)}`;
