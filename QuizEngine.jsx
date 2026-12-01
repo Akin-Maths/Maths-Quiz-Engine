@@ -13970,7 +13970,7 @@ export default function QuizEngine() {
   const [libActiveId, setLibActiveId] = useState(null);
   const [libClasses, setLibClasses] = useState(true);
   const [libTeacherCol, setLibTeacherCol] = useState(true);
-  const [libMine, setLibMine] = useState(false);
+  const [libMine, setLibMine] = useState(true); // a signed-in teacher starts on their own quizzes (every class of theirs); the button switches to the class view
   const [showAllClasses, setShowAllClasses] = useState(false);
   // null = not loaded yet, false = no staff list set up (old behaviour), array = the staff list
   const [teachers, setTeachers] = useState(null);
@@ -15079,9 +15079,10 @@ export default function QuizEngine() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const showGate = libOn && !libSignedIn && !gateBypass;
+  const mineOn = libMine && !!teacher && libTeacherCol;
   const stripShowAll = libShowAll || !classCode || !libClasses;
   const stripItems = (libItems || []).filter((x) =>
-    libMine && teacher ? x.teacher_code === teacher.code : stripShowAll || (normClass(x.class_code) === classCode && x.academic_year === ACADEMIC_YEAR));
+    mineOn ? x.teacher_code === teacher.code : stripShowAll || (normClass(x.class_code) === classCode && x.academic_year === ACADEMIC_YEAR));
   const libActiveItem = libActiveId ? (libItems || []).find((x) => x.id === libActiveId) : null;
   const printBlocked = lengthMode === "weekly" && selected.length < quizLength;
   const printBlockedTip = printBlocked
@@ -15299,7 +15300,7 @@ export default function QuizEngine() {
         <section className="qe-strip no-print" aria-label="Saved quizzes">
           <div className="qe-strip-head">
             <div className="qe-strip-title">
-              Saved quizzes <span className="qe-note">· {libMine && teacher ? "my quizzes" : stripShowAll ? "all classes" : classLabel(classCode)} · {ACADEMIC_YEAR}</span>
+              Saved quizzes <span className="qe-note">· {mineOn ? "my quizzes" : stripShowAll ? "all classes" : classLabel(classCode)} · {ACADEMIC_YEAR}</span>
             </div>
             {libSignedIn ? (
               <div className="qe-row">
@@ -15307,7 +15308,7 @@ export default function QuizEngine() {
                 {teacher && libTeacherCol && (
                   <button type="button" className={btnCls({ sm: true, active: libMine })} aria-pressed={libMine} onClick={() => setLibMine((m) => !m)}>My quizzes</button>
                 )}
-                {classCode && libClasses && !libMine && (
+                {classCode && libClasses && !mineOn && (
                   <button type="button" className={btnCls({ sm: true, active: libShowAll })} aria-pressed={libShowAll} onClick={() => setLibShowAll((a) => !a)} title={libShowAll ? `Show only ${classLabel(classCode)}` : "Show every class"}>All classes</button>
                 )}
                 {(!teacherMode || teacher) && (
@@ -15349,7 +15350,7 @@ export default function QuizEngine() {
               {libItems === null ? (
                 <span className="qe-note">Loading…</span>
               ) : stripItems.length === 0 ? (
-                <span className="qe-note">{libMine && teacher ? "You haven't saved any quizzes yet." : stripShowAll ? "Nothing saved yet. Build a quiz and press Save this quiz." : `Nothing saved for ${classLabel(classCode)} yet. Build a quiz and press Save this quiz.`}</span>
+                <span className="qe-note">{mineOn ? "You haven't saved any quizzes yet." : stripShowAll ? "Nothing saved yet. Build a quiz and press Save this quiz." : `Nothing saved for ${classLabel(classCode)} yet. Build a quiz and press Save this quiz.`}</span>
               ) : (
                 stripItems.map((item) => (
                   <button
@@ -15359,7 +15360,7 @@ export default function QuizEngine() {
                     onClick={() => { libDoOpen(item); setLibActiveId(item.id); }}
                     title={`${ownerName(item) ? ownerName(item) + " · " : ""}${new Date(item.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`}
                   >
-                    {item.name}{(stripShowAll || libMine) && item.class_code ? <small> · {classLabel(normClass(item.class_code))}</small> : null}
+                    {item.name}{(stripShowAll || mineOn) && item.class_code ? <small> · {classLabel(normClass(item.class_code))}</small> : null}
                   </button>
                 ))
               )}
