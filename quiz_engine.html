@@ -4876,7 +4876,7 @@ const FOUNDATION_WEEKS = {
     "percent-of-amount", "percent-one-of-another",
   ],
   "HT2 · Week 4 (W/B 30/11/26) — Percentage Change, Reverse Percentages": [
-    "percent-compound-increase", "percent-reverse", "percent-reverse-noncalc",
+    "percent-compound-increase", "percent-reverse", "percent-reverse-noncalc", "percent-increase-noncalc", "percent-decrease-noncalc", "percent-of-amount-noncalc",
   ],
   "HT2 · Week 5 (W/B 07/12/26) — Compound & Simple Interest, Indices and Standard Form": [
     "percent-simple-interest", "powers-laws-multiply", "sf-large-to-sf",
@@ -5031,7 +5031,7 @@ const Y10_SET2_WEEKS = {
     "ratio-share-amount", "ratio-combine-two", "ratio-to-fraction", "direct-proportion", "ratio-quantity-one-part-given", "ratio-to-percentage",
   ],
   "HT1 · Week 4 (W/B 28/09/26) — Exchange Rate, Inverse Proportion, Percentage - Non-calc": [
-    "conversion-graph-read", "inverse-proportion", "fdp-percent-to-decimal", "frac-of-amount",
+    "conversion-graph-read", "inverse-proportion", "fdp-percent-to-decimal", "percent-increase-noncalc", "percent-decrease-noncalc", "frac-of-amount",
   ],
   "HT1 · Week 5 (W/B 05/10/26) — Percentages - Calc, Reverse Percentage, Percentage Change, Simple Interest": [
     "percent-of-amount", "percent-reverse", "percent-compound-increase", "percent-simple-interest", "percent-one-of-another", "percent-reverse-after-increase",
@@ -5374,7 +5374,7 @@ const Y9_SET1_WEEKS = {
   "HT1 · Week 2 (W/B 14/09/26) — Fractions, Ratio and Proportion (W1)": ["frac-add-different-denom", "ratio-simplify", "frac-subtract-different-denom", "ratio-one-to-n", "frac-multiply-two", "frac-divide-fraction-by-fraction"],
   "HT1 · Week 3 (W/B 21/09/26) — Ratio and Proportion (W2)": ["ratio-one-to-n", "ratio-share-amount", "ratio-quantity-one-part-given", "ratio-quantity-difference-given", "ratio-combine-two", "direct-proportion"],
   "HT1 · Week 4 (W/B 28/09/26) — Ratio and Proportion (W3)": ["currency-convert", "multiplicative-recipe-scaling", "inverse-proportion", "multiplicative-best-value", "ratio-to-fraction"],
-  "HT1 · Week 5 (W/B 05/10/26) — Percentages (W1)": ["percent-of-amount", "percent-one-of-another", "percent-increase-decrease", "percent-change-find"],
+  "HT1 · Week 5 (W/B 05/10/26) — Percentages (W1)": ["percent-of-amount", "percent-one-of-another", "percent-increase-decrease", "percent-increase-noncalc", "percent-decrease-noncalc", "percent-change-find"],
   "HT1 · Week 6 (W/B 12/10/26) — Percentages (W2)": ["percent-multiplier", "percent-reverse", "percent-reverse-noncalc", "percent-simple-interest", "percent-compound-increase"],
   "HT1 · Week 7 (W/B 19/10/26) — Expand, Factorise and Simplify (W1)": ["collect-like-terms-multi", "multiply-algebraic-terms", "eb-single-pos", "eb-single-neg", "eb-single-term-outside", "eb-double-pos"],
   "HT2 · Week 1 (W/B 09/11/26) — Expand, Factorise and Simplify (W2), Equations and Sequences (W1)": ["fac-common-algebraic", "solve-one-step-equation", "fac-quadratic", "solve-two-step-equation", "fac-dots", "fac-quadratic-agt1"],
@@ -6582,16 +6582,85 @@ SUBTOPIC_BANK["percent-simple-interest"] = {
     };
   },
 };
+// Non-calculator percentage of an amount, written as a short mental method
+// (10% first, then 5%, doubles/halves, quarters). Amounts are small multiples of 20
+// so every step is a whole number. Returns { how, change }.
+function qePctStep(p, amt, fmt) {
+  const change = (amt * p) / 100, t = amt / 10;
+  const how = {
+    5: `10% = ${fmt(t)}, so 5% = ${fmt(t)} ÷ 2 = ${fmt(change)}`,
+    10: `10% = ${fmt(amt)} ÷ 10 = ${fmt(change)}`,
+    15: `10% = ${fmt(t)} and 5% = ${fmt(t / 2)}, so 15% = ${fmt(t)} + ${fmt(t / 2)} = ${fmt(change)}`,
+    20: `10% = ${fmt(t)}, so 20% = ${fmt(t)} × 2 = ${fmt(change)}`,
+    25: `25% = ${fmt(amt)} ÷ 4 = ${fmt(change)}`,
+    30: `10% = ${fmt(t)}, so 30% = ${fmt(t)} × 3 = ${fmt(change)}`,
+    35: `10% = ${fmt(t)} and 5% = ${fmt(t / 2)}, so 35% = ${fmt(t)} × 3 + ${fmt(t / 2)} = ${fmt(change)}`,
+    40: `10% = ${fmt(t)}, so 40% = ${fmt(t)} × 4 = ${fmt(change)}`,
+    50: `50% = ${fmt(amt)} ÷ 2 = ${fmt(change)}`,
+    60: `10% = ${fmt(t)}, so 60% = ${fmt(t)} × 6 = ${fmt(change)}`,
+    75: `25% = ${fmt(amt)} ÷ 4 = ${fmt(amt / 4)}, so 75% = ${fmt(amt / 4)} × 3 = ${fmt(change)}`,
+  }[p];
+  return { how, change };
+}
+SUBTOPIC_BANK["percent-increase-noncalc"] = {
+  topic: "Percentages", title: "Increase an amount by a percentage (non-calculator)", marks: 3,
+  build(rng) {
+    const p = pick(rng, [5, 10, 15, 20, 25, 30, 40, 50]);
+    const amt = 20 * seededInt(rng, 1, 8);
+    const money = pick(rng, [true, true, false]);
+    const fmt = (v) => (money ? `£${v}` : `${v}`);
+    const { how, change } = qePctStep(p, amt, fmt);
+    const item = pick(rng, ["jacket", "bike", "games console", "pair of trainers", "coat", "watch"]);
+    const grp = pick(rng, ["students at a school", "members of a club", "fans at a match"]);
+    const prompt = money
+      ? pick(rng, [
+          `A ${item} costs ${fmt(amt)}. The price is increased by ${p}%. Work out the new price. You must not use a calculator.`,
+          `Increase ${fmt(amt)} by ${p}%. You must not use a calculator.`,
+        ])
+      : `There are ${amt} ${grp}. The number increases by ${p}%. How many ${grp.split(" ")[0]} are there now? You must not use a calculator.`;
+    return { prompt, answer: `${how}; ${fmt(amt)} + ${fmt(change)} = ${fmt(amt + change)}` };
+  },
+};
+SUBTOPIC_BANK["percent-decrease-noncalc"] = {
+  topic: "Percentages", title: "Decrease an amount by a percentage (non-calculator)", marks: 3,
+  build(rng) {
+    const p = pick(rng, [5, 10, 15, 20, 25, 30, 40, 50]);
+    const amt = 20 * seededInt(rng, 1, 8);
+    const money = pick(rng, [true, true, false]);
+    const fmt = (v) => (money ? `£${v}` : `${v}`);
+    const { how, change } = qePctStep(p, amt, fmt);
+    const item = pick(rng, ["jacket", "bike", "games console", "pair of trainers", "coat", "watch"]);
+    const grp = pick(rng, ["students at a school", "members of a club", "fans at a match"]);
+    const prompt = money
+      ? pick(rng, [
+          `A ${item} costs ${fmt(amt)}. In a sale the price is reduced by ${p}%. Work out the sale price. You must not use a calculator.`,
+          `Decrease ${fmt(amt)} by ${p}%. You must not use a calculator.`,
+        ])
+      : `There are ${amt} ${grp}. The number decreases by ${p}%. How many ${grp.split(" ")[0]} are there now? You must not use a calculator.`;
+    return { prompt, answer: `${how}; ${fmt(amt)} − ${fmt(change)} = ${fmt(amt - change)}` };
+  },
+};
+SUBTOPIC_BANK["percent-of-amount-noncalc"] = {
+  topic: "Percentages", title: "Find a percentage of an amount (non-calculator)", marks: 2,
+  build(rng) {
+    const p = pick(rng, [5, 10, 15, 20, 25, 30, 35, 40, 50, 60, 75]);
+    const amt = 20 * seededInt(rng, 1, 10);
+    const unit = pick(rng, ["£", "£", "kg", "m", ""]);
+    const fmt = (v) => (unit === "£" ? `£${v}` : unit ? `${v} ${unit}` : `${v}`);
+    const { how } = qePctStep(p, amt, fmt);
+    return { prompt: `Work out ${p}% of ${fmt(amt)}. You must not use a calculator.`, answer: how };
+  },
+};
 SUBTOPIC_BANK["percent-reverse-noncalc"] = {
   topic: "Percentages", title: "Reverse percentage (non-calculator)", marks: 3,
   // Friendly percentages only (the new value is 90/80/75/70/60% or 120/125/150%
-  // of the original) and an original that is a multiple of 20, so every step
+  // of the original) and a small original (40 to 160, a multiple of 20), so every step
   // is a clean mental division: find 10% (or 25%), then scale up to 100%.
   build(rng) {
     const dec = pick(rng, [true, false]);
     const r = dec ? pick(rng, [10, 20, 25, 30, 40]) : pick(rng, [20, 25, 50]);
     const N = dec ? 100 - r : 100 + r;
-    const original = 20 * seededInt(rng, 2, 30);
+    const original = 20 * seededInt(rng, 2, 8); // kept small: the skill is the method, not the arithmetic
     const now = (original * N) / 100;
     const money = pick(rng, [true, true, false]);
     const fmt = (v) => (money ? `£${v}` : `${v}`);
@@ -11897,6 +11966,9 @@ const SPARX_GCSE = {
   "percent-express-simplify": "U925",
   "percent-find-whole": "U286",
   "percent-increase-decrease": "U773",
+  "percent-increase-noncalc": "U773",
+  "percent-decrease-noncalc": "U773",
+  "percent-of-amount-noncalc": "U554",
   "percent-increase-decrease-easy": "U773",
   "percent-multiplier": "U671",
   "percent-of-amount": "U349",
@@ -12280,6 +12352,8 @@ const SPARX_KS3 = {
   "percent-express-simplify": "M235",
   "percent-find-whole": "M528",
   "percent-increase-decrease": "M476",
+  "percent-increase-noncalc": "M476",
+  "percent-decrease-noncalc": "M476",
   "percent-increase-decrease-easy": "M476",
   "percent-multiplier": "M533",
   "percent-of-amount": "M905",
@@ -12953,6 +13027,9 @@ SUBTOPIC_TO_SPEC["symmetry-lines-only"] = SUBTOPIC_TO_SPEC["symmetry-lines-rotat
 SUBTOPIC_TO_SPEC["inverse-functions-nonlinear"] = SUBTOPIC_TO_SPEC["inverse-functions"];
 SUBTOPIC_TO_SPEC["composite-functions-expression"] = SUBTOPIC_TO_SPEC["composite-functions"];
 SUBTOPIC_TO_SPEC["percent-reverse-noncalc"] = SUBTOPIC_TO_SPEC["percent-reverse"];
+SUBTOPIC_TO_SPEC["percent-increase-noncalc"] = SUBTOPIC_TO_SPEC["percent-increase-decrease"];
+SUBTOPIC_TO_SPEC["percent-decrease-noncalc"] = SUBTOPIC_TO_SPEC["percent-increase-decrease"];
+SUBTOPIC_TO_SPEC["percent-of-amount-noncalc"] = SUBTOPIC_TO_SPEC["percent-of-amount"];
 SUBTOPIC_TO_SPEC["percent-increase-decrease-easy"] = SUBTOPIC_TO_SPEC["percent-increase-decrease"];
 SUBTOPIC_TO_SPEC["changing-subject-one-step"] = SUBTOPIC_TO_SPEC["rearrange-square-root"];
 SUBTOPIC_TO_SPEC["changing-subject-two-step"] = SUBTOPIC_TO_SPEC["rearrange-square-root"];
@@ -16197,6 +16274,8 @@ const SPEED_CHECKS = [
 ];
 
 ReactDOM.createRoot(document.getElementById("root")).render(<QuizEngine />);
+
+
 
 
 
