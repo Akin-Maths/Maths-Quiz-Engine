@@ -1893,6 +1893,35 @@ SUBTOPIC_BANK["composite-functions"] = {
     return { prompt: `f(x) = ${a}x ${pm(b)} and g(x) = ${c}x ${pm(d)}. Find fg(${xval}).`, answer: `${outer}` };
   },
 };
+SUBTOPIC_BANK["composite-functions-expression"] = {
+  topic: "Composite Functions", title: "Find a composite function as an expression (no number substituted)", marks: 3,
+  // fg(x), gf(x) or ff(x) written out in x. Linear with linear, or linear
+  // with a squaring function (gf then needs the bracket expanded).
+  build(rng) {
+    const nz = (lo, hi) => { let v; do { v = seededInt(rng, lo, hi); } while (v === 0); return v; };
+    const lin = (p, q) => `${coefX(p)}${pm0(q)}`;
+    const quad = (p, q, r) => `${coefX(p, "x²")}${q === 0 ? "" : ` ${pmX(q, "x")}`}${pm0(r)}`;
+    const kind = pick(rng, ["linlin", "linlin", "linsq"]);
+    if (kind === "linlin") {
+      const a = seededInt(rng, 2, 5), b = nz(-6, 6), c = seededInt(rng, 2, 5), d = nz(-6, 6);
+      const which = pick(rng, ["fg", "gf", "fg", "gf", "ff"]);
+      const fx = lin(a, b), gx = lin(c, d);
+      if (which === "fg") return { prompt: `f(x) = ${fx} and g(x) = ${gx}. Find fg(x). Give your answer in its simplest form.`, answer: `fg(x) = ${a}(${gx}) ${pm(b)} = ${lin(a * c, a * d + b)}` };
+      if (which === "gf") return { prompt: `f(x) = ${fx} and g(x) = ${gx}. Find gf(x). Give your answer in its simplest form.`, answer: `gf(x) = ${c}(${fx}) ${pm(d)} = ${lin(c * a, c * b + d)}` };
+      return { prompt: `f(x) = ${fx}. Find ff(x). Give your answer in its simplest form.`, answer: `ff(x) = ${a}(${fx}) ${pm(b)} = ${lin(a * a, a * b + b)}` };
+    }
+    // f(x) = ax + b and g(x) = x^2 + d
+    const a = seededInt(rng, 2, 4), b = nz(-5, 5), d = pick(rng, [0, nz(-6, 6), nz(-6, 6)]);
+    const fx = lin(a, b), gx = d === 0 ? "x²" : `x² ${pm(d)}`;
+    if (pick(rng, [true, false])) {
+      return { prompt: `f(x) = ${fx} and g(x) = ${gx}. Find fg(x). Give your answer in its simplest form.`, answer: `fg(x) = ${a}(${gx}) ${pm(b)} = ${quad(a, 0, a * d + b)}` };
+    }
+    return {
+      prompt: `f(x) = ${fx} and g(x) = ${gx}. Find gf(x). Give your answer in its simplest form.`,
+      answer: `gf(x) = (${fx})²${d === 0 ? "" : ` ${pm(d)}`} = ${quad(a * a, 2 * a * b, b * b + d)}`,
+    };
+  },
+};
 SUBTOPIC_BANK["inverse-functions"] = {
   topic: "Inverse Functions", title: "Find the inverse of a linear function", marks: 2,
   build(rng) {
@@ -4668,7 +4697,7 @@ const SET2_WEEKS = {
     "quadratic-simultaneous", "functions-substitution-solving",
   ],
   "HT1 · Week 5 (W/B 05/10/26) — Composite & Inverse Functions, Changing the Subject": [
-    "composite-functions", "inverse-functions", "inverse-functions-nonlinear", "changing-subject-expand", "changing-subject-factorise",
+    "composite-functions", "composite-functions-expression", "inverse-functions", "inverse-functions-nonlinear", "changing-subject-expand", "changing-subject-factorise",
   ],
   "HT1 · Week 6 (W/B 12/10/26) — Quadratic Sequences, Algebraic Fractions": [
     "quadratic-sequences", "algebraic-fractions-simplify", "algebraic-fractions-muldiv", "algebraic-fractions-addsub",
@@ -4745,7 +4774,7 @@ const SET1_WEEKS = {
     "iteration-rearrange-first", "algebraic-fractions-simplify-basic", "algebraic-fractions-addsub-diffvars",
   ],
   "HT1 · Week 7 (W/B 19/10/26) — Evaluating Functions, Inverse & Composite Functions, Graph Transformations": [
-    "functions-substitution-solving", "inverse-functions", "inverse-functions-nonlinear", "composite-functions", "curve-transform-translate",
+    "functions-substitution-solving", "inverse-functions", "inverse-functions-nonlinear", "composite-functions", "composite-functions-expression", "curve-transform-translate",
   ],
   "HT2 · Week 3 (W/B 23/11/26) — Speed-Time Graphs, Vectors (W1)": [
     "distance-time-graph-read", "vectors-column-arithmetic",
@@ -4951,7 +4980,7 @@ const Y10_SET1_WEEKS = {
     "algebraic-fractions-solve-equation", "functions-substitution-solving", "functions-substitute-expression", "solve-function-equation", "composite-functions",
   ],
   "HT6 · Week 2 (W/B 14/06/27) — Functions (W2)": [
-    "composite-functions", "inverse-functions", "inverse-functions-nonlinear", "solve-function-equation",
+    "composite-functions", "composite-functions-expression", "inverse-functions", "inverse-functions-nonlinear", "solve-function-equation",
   ],
 };
 
@@ -11623,6 +11652,7 @@ const SPARX_GCSE = {
   "completing-the-square": "U397",
   "completing-the-square-odd-b": "U397",
   "composite-functions": "U448",
+  "composite-functions-expression": "U448",
   "composite-rectilinear-area-perimeter": "U970",
   "compound-measures-calc": "U842",
   "congruence-criteria": "U790",
@@ -12850,6 +12880,7 @@ SUBTOPIC_TO_SPEC["pictogram-read"] = SUBTOPIC_TO_SPEC["bar-chart-read-frequency"
 SUBTOPIC_TO_SPEC["stem-and-leaf-read"] = SUBTOPIC_TO_SPEC["bar-chart-read-frequency"];
 SUBTOPIC_TO_SPEC["symmetry-lines-only"] = SUBTOPIC_TO_SPEC["symmetry-lines-rotation"];
 SUBTOPIC_TO_SPEC["inverse-functions-nonlinear"] = SUBTOPIC_TO_SPEC["inverse-functions"];
+SUBTOPIC_TO_SPEC["composite-functions-expression"] = SUBTOPIC_TO_SPEC["composite-functions"];
 SUBTOPIC_TO_SPEC["percent-increase-decrease-easy"] = SUBTOPIC_TO_SPEC["percent-increase-decrease"];
 SUBTOPIC_TO_SPEC["changing-subject-one-step"] = SUBTOPIC_TO_SPEC["rearrange-square-root"];
 SUBTOPIC_TO_SPEC["changing-subject-two-step"] = SUBTOPIC_TO_SPEC["rearrange-square-root"];
