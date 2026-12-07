@@ -47,7 +47,51 @@ function mulberry32(seed) {
   };
 }
 const seededInt = (rng, min, max) => min + Math.floor(rng() * (max - min + 1));
-const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
+// STRUCTURE draws (pick, chance) come from rng.s when the quiz engine supplies it, NUMBER draws
+// (seededInt, bare rng()) from rng itself. Versions 1-3 of one question share the structure stream
+// and differ in their numbers, so e.g. a 20% increase stays a 20% increase in every version.
+// Without rng.s (tests, speed checks) both come from the same stream, as before.
+const pick = (rng, arr) => arr[Math.floor((rng.s || rng)() * arr.length)];
+const chance = (rng, p) => (rng.s || rng)() < p;
+// A text fingerprint of a built question (prompt, diagram and answer) used to spot two versions
+// that came out identical. Walks the React element tree by hand (elements can be circular).
+// True when a percentage question has an amount equal to its percentage ("Work out 20% of 20",
+// "Increase £50 by 50%"), which reads as a coincidence and gives students a shortcut. The versions
+// loop below re-rolls such questions.
+function percentClash(q) {
+  const text = (n, d = 0) => {
+    if (n == null || typeof n === "boolean" || d > 12) return "";
+    if (typeof n === "string" || typeof n === "number") return String(n);
+    if (Array.isArray(n)) return n.map((x) => text(x, d + 1)).join("");
+    if (typeof n === "object" && n.props) return text(n.props.children, d + 1);
+    return "";
+  };
+  const t = text(q.prompt);
+  if (t.indexOf("%") < 0) return false;
+  const pcts = [...t.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((m) => Number(m[1]));
+  const others = [...t.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)(?![\d]|\.\d)(?!\s*%)/g)].map((m) => Number(m[1]));
+  return others.some((v) => pcts.includes(v));
+}
+function questionSig(q) {
+  const f = (n, d) => {
+    if (n == null || typeof n === "boolean" || d > 12) return "";
+    if (typeof n === "string" || typeof n === "number") return String(n);
+    if (Array.isArray(n)) return n.map((x) => f(x, d + 1)).join("|");
+    if (typeof n === "object" && n.props) {
+      const { children, ...rest } = n.props;
+      let o = "<" + (typeof n.type === "string" ? n.type : (n.type && n.type.name) || "?");
+      for (const k of Object.keys(rest).sort()) {
+        const v = rest[k];
+        if (typeof v === "function") continue;
+        o += " " + k + "=" + (v && typeof v === "object" ? f(v, d + 1) : String(v));
+      }
+      return o + ">" + f(children, d + 1) + "</>";
+    }
+    if (typeof n === "object") return Object.keys(n).sort().map((k) => k + ":" + (typeof n[k] === "function" ? "" : f(n[k], d + 1))).join(",");
+    return "";
+  };
+  return f(q.prompt, 0) + "##" + f(q.render, 0) + "##" + f(q.answer, 0) + "##" + f(q.answerRender, 0);
+}
 const pm = (n, sym = "") => (n >= 0 ? `+ ${n}${sym}` : `- ${Math.abs(n)}${sym}`);
 // Like pm(), but omits the term entirely when n is 0 (avoids ugly "+ 0" in
 // equations/formulae where a zero constant should just not appear at all).
@@ -59,7 +103,7 @@ const pmX = (n, sym) => `${n >= 0 ? "+" : "-"} ${coefX(Math.abs(n), sym)}`;
 // quizzes (feature 6) — used both on the version-switch buttons and on the
 // printed page's version banner, so a teacher can tell handouts apart at a
 // glance. Internal ids stay "V1"/"V2"/"V3" (encoded into quiz codes).
-const VERSION_LABELS = { V1: "Version 1", V2: "Version 2", V3: "Version 3" };
+const VERSION_LABELS = { V1: "Do Now", V2: "Revision", V3: "Real Quiz" };
 
 function partitionFour(rng, total) {
   let a = seededInt(rng, 2, Math.floor(total * 0.35));
@@ -969,7 +1013,7 @@ function Mixed({ w, n, d }) {
   );
 }
 
-// Italic serif x / y / z / n (and runs such as xy) wherever they appear as bare
+// Italic (sans-serif, same font as the question) x / y / z / n (and runs such as xy) wherever they appear as bare
 // letters in a prompt or answer, so the algebraic x never looks like the
 // multiplication sign. Walks strings, arrays, fragments and plain DOM
 // elements; custom components and SVG are left alone.
@@ -991,7 +1035,7 @@ function mathify(node) {
     while ((m = re.exec(node)) !== null) {
       const start = m.index + m[1].length;
       if (start > last) out.push(node.slice(last, start));
-      out.push(<i key={k++} style={{ fontFamily: "'Times New Roman', Times, serif", fontSize: "1.08em" }}>{m[2]}</i>);
+      out.push(<i key={k++} style={{ fontFamily: "inherit", fontSize: "1.04em" }}>{m[2]}</i>);
       last = start + m[2].length;
     }
     if (!out.length) return node;
@@ -4876,7 +4920,7 @@ const FOUNDATION_WEEKS = {
     "percent-of-amount", "percent-one-of-another",
   ],
   "HT2 · Week 4 (W/B 30/11/26) — Percentage Change, Reverse Percentages": [
-    "percent-compound-increase", "percent-reverse", "percent-reverse-noncalc", "percent-increase-noncalc", "percent-decrease-noncalc", "percent-of-amount-noncalc",
+    "percent-compound-increase", "percent-reverse", "percent-reverse-noncalc", "percent-increase-noncalc", "percent-decrease-noncalc", "percent-change-noncalc",
   ],
   "HT2 · Week 5 (W/B 07/12/26) — Compound & Simple Interest, Indices and Standard Form": [
     "percent-simple-interest", "powers-laws-multiply", "sf-large-to-sf",
@@ -5344,8 +5388,8 @@ const Y8_WEEKS = {
   "Spring · Week 3 (W/B 18/01/27) — Equations and inequalities (W1)": ["solve-one-step-equation", "solve-two-step-equation", "solve-linear-brackets", "solve-equation-fractions", "solve-equation-both-sides-brackets"],
   "Spring · Week 4 (W/B 25/01/27) — Equations and inequalities (W2)": ["inequality-list-integers", "inequality-from-number-line", "inequality-double-sided", "ineq-represent-number-line", "inequality-linear-twostep", "inequality-both-sides"],
   "Spring · Week 5 (W/B 01/02/27) — Percentages (W1)": ["fdp-percent-to-decimal", "percent-of-amount", "percent-multiplier", "percent-increase-decrease"],
-  "Spring · Week 6 (W/B 08/02/27) — Percentages (W2)": ["percent-multiplier", "percent-one-of-another", "percent-change-find", "percent-compound-increase"],
-  "Spring · Week 7 (W/B 22/02/27) — Percentages (W3)": ["percent-change-find", "percent-reverse", "percent-reverse-noncalc", "percent-reverse-after-increase", "percent-simple-interest"],
+  "Spring · Week 6 (W/B 08/02/27) — Percentages (W2)": ["percent-multiplier", "percent-one-of-another", "percent-change-find", "percent-change-noncalc", "percent-compound-increase"],
+  "Spring · Week 7 (W/B 22/02/27) — Percentages (W3)": ["percent-change-find", "percent-change-noncalc", "percent-reverse", "percent-reverse-noncalc", "percent-reverse-after-increase", "percent-simple-interest"],
   "Spring · Week 8 (W/B 01/03/27) — Indices (W1)": ["index-notation-evaluate", "algebraic-notation-index-form", "indices-simplify-algebra", "powers-laws-multiply", "indices-divide-same-base"],
   "Spring · Week 9 (W/B 08/03/27) — Indices (W2)": ["indices-simplify-algebra", "indices-power-of-a-power", "indices-negative", "indices-fractional", "roots-evaluate"],
   "Spring · Week 10 (W/B 15/03/27) — Standard form": ["sf-large-to-sf", "sf-small-to-sf", "sf-large-to-ordinary", "sf-small-to-ordinary", "sf-compare-order"],
@@ -5407,7 +5451,7 @@ const Y9_SET2_WEEKS = {
   "HT1 · Week 5 (W/B 05/10/26) — Ratio": ["ratio-simplify", "ratio-share-amount", "ratio-combine-two", "ratio-to-fraction", "ratio-one-to-n", "ratio-quantity-one-part-given"],
   "HT1 · Week 6 (W/B 12/10/26) — Proportion": ["proportion-direct-word", "multiplicative-recipe-scaling", "currency-convert", "multiplicative-best-value"],
   "HT1 · Week 7 (W/B 19/10/26) — Calculator Skills, Percentages (W1)": ["bidmas-two-operations", "percent-one-of-another", "calculator-fractions", "percent-reverse", "percent-of-amount-mental", "percent-find-whole"],
-  "HT2 · Week 1 (W/B 09/11/26) — Percentages (W2)": ["percent-increase-decrease", "percent-simple-interest", "percent-change-find", "percent-multiplier"],
+  "HT2 · Week 1 (W/B 09/11/26) — Percentages (W2)": ["percent-increase-decrease", "percent-simple-interest", "percent-change-find", "percent-change-noncalc", "percent-multiplier"],
   "HT2 · Week 2 (W/B 16/11/26) — Algebra (W1)": ["collect-like-terms-multi", "multiply-algebraic-terms", "eb-single-pos", "eb-double-pos", "like-terms-identify", "divide-algebraic-terms-basic"],
   "HT2 · Week 3 (W/B 23/11/26) — Algebra (W2)": ["fac-common", "fac-quadratic", "substitution-one-variable", "fac-common-algebraic", "substitution-two-variables"],
   "HT2 · Week 4 (W/B 30/11/26) — Equations": ["solve-one-step-equation", "solve-two-step-equation", "solve-linear-brackets", "solve-equation-both-sides-brackets"],
@@ -6030,7 +6074,7 @@ SUBTOPIC_BANK["form-equation-angles"] = {
     const angle1 = a * x0 + b;
     const angle2 = 180 - angle1;
     const expr = `(${a}x ${b >= 0 ? "+" : "\u2212"} ${Math.abs(b)})\u00B0`;
-    const first = rng() < 0.5;
+    const first = chance(rng, 0.5);
     return {
       prompt: `The diagram shows two angles on a straight line. Form and solve an equation to find x.`,
       render: <AngleFactsSVG mode="line" angles={first ? [angle1, angle2] : [angle2, angle1]} unknownIndex={-1} labels={first ? [expr, `${angle2}\u00B0`] : [`${angle2}\u00B0`, expr]} />,
@@ -6582,6 +6626,23 @@ SUBTOPIC_BANK["percent-simple-interest"] = {
     };
   },
 };
+// Non-calculator rule: every step must be a 1-12 times-table fact. For a percentage p this picks an
+// amount whose building block (10%, or 25% for 25 and 75) is a whole number from 2 to 12, so every
+// multiple of it needed (x2 ... x6, or x3 for 75%) stays inside the tables.
+// A building block is a times-table number (2-12) or a multiple of one (15, 20, 25 or 30), so the
+// arithmetic stays 1-12 table facts, sometimes scaled up by a friendly multiple. `even` keeps it
+// halvable (for 5%).
+function ncBlock(rng, even = false) {
+  const small = even ? [2, 4, 6, 8, 10, 12] : [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+  const big = even ? [20, 30] : [15, 20, 25, 30];
+  const k = seededInt(rng, 0, small.length + big.length - 1);
+  return k < small.length ? small[k] : big[k - small.length];
+}
+function ncAmount(rng, p) {
+  if (p === 25 || p === 75) return 4 * ncBlock(rng); // 25% block
+  if (p === 5 || p === 15 || p === 35) return 10 * ncBlock(rng, true); // 10% block, even so 5% is whole
+  return 10 * ncBlock(rng); // 10% block
+}
 // Non-calculator percentage of an amount, written as a short mental method
 // (10% first, then 5%, doubles/halves, quarters). Amounts are small multiples of 20
 // so every step is a whole number. Returns { how, change }.
@@ -6596,90 +6657,136 @@ function qePctStep(p, amt, fmt) {
     30: `10% = ${fmt(t)}, so 30% = ${fmt(t)} × 3 = ${fmt(change)}`,
     35: `10% = ${fmt(t)} and 5% = ${fmt(t / 2)}, so 35% = ${fmt(t)} × 3 + ${fmt(t / 2)} = ${fmt(change)}`,
     40: `10% = ${fmt(t)}, so 40% = ${fmt(t)} × 4 = ${fmt(change)}`,
-    50: `50% = ${fmt(amt)} ÷ 2 = ${fmt(change)}`,
+    50: `10% = ${fmt(t)}, so 50% = ${fmt(t)} × 5 = ${fmt(change)}`,
     60: `10% = ${fmt(t)}, so 60% = ${fmt(t)} × 6 = ${fmt(change)}`,
     75: `25% = ${fmt(amt)} ÷ 4 = ${fmt(amt / 4)}, so 75% = ${fmt(amt / 4)} × 3 = ${fmt(change)}`,
   }[p];
   return { how, change };
 }
+// Wordings for the non-calculator percentage questions. One scenario (chosen with pick, so it is the
+// same in all three versions) supplies the wording for increase, decrease, reverse and change.
+function ncScenario(rng) {
+  const name = pick(rng, ["Amir", "Priya", "Tom", "Chloe", "Ben", "Zara", "Leo", "Maya"]);
+  const item = pick(rng, ["jacket", "bike", "games console", "pair of trainers", "coat", "watch", "tablet", "guitar"]);
+  const mon = (v) => `£${v}`, num = (v) => `${v}`;
+  const rise = (up) => (up ? "rises" : "falls"), word = (up) => (up ? "increase" : "decrease");
+  const all = [
+    { money: true, // a shop item
+      inc: (v, p) => `A ${item} costs £${v}. The price goes up by ${p}%. Work out the new price.`,
+      dec: (v, p) => `A ${item} costs £${v}. In a sale the price is reduced by ${p}%. Work out the sale price.`,
+      revInc: (n, p) => `The price of a ${item} is increased by ${p}%. The new price is £${n}. Work out the price before the increase.`,
+      revDec: (n, p) => `A ${item} is reduced by ${p}% in a sale. The sale price is £${n}. Work out the original price.`,
+      change: (o, n, up, w) => `A ${item} costs £${o}. The price ${rise(up)} to £${n}. Work out the percentage ${w}.` },
+    { money: true, // weekly pay
+      inc: (v, p) => `${name} earns £${v} a week. ${name} gets a ${p}% pay rise. Work out ${name}'s new weekly pay.`,
+      dec: (v, p) => `${name} earns £${v} a week. Their hours are cut and their pay falls by ${p}%. Work out ${name}'s new weekly pay.`,
+      revInc: (n, p) => `After a ${p}% pay rise, ${name} earns £${n} a week. How much did ${name} earn before the rise?`,
+      revDec: (n, p) => `After a ${p}% pay cut, ${name} earns £${n} a week. How much did ${name} earn before the cut?`,
+      change: (o, n, up, w) => `${name}'s weekly pay ${rise(up)} from £${o} to £${n}. Work out the percentage ${w}.` },
+    { money: true, // rent and tickets
+      inc: (v, p) => `The rent for a flat is £${v} a month. It increases by ${p}%. Work out the new monthly rent.`,
+      dec: (v, p) => `A train ticket costs £${v}. With a railcard the price is reduced by ${p}%. Work out the price with the railcard.`,
+      revInc: (n, p) => `After a ${p}% increase, the rent for a flat is £${n} a month. Work out the rent before the increase.`,
+      revDec: (n, p) => `A train ticket costs £${n} with a ${p}% railcard discount. Work out the price without the railcard.`,
+      change: (o, n, up, w) => `A monthly bus pass ${up ? "costs £" + o + " and rises to £" + n : "costs £" + o + " and falls to £" + n}. Work out the percentage ${w}.` },
+    { money: true, // savings and fares
+      inc: (v, p) => `${name} has £${v} in a savings account. It grows by ${p}% over the year. How much is in the account at the end of the year?`,
+      dec: (v, p) => `A hotel room costs £${v} a night. There is a ${p}% discount. Work out the discounted price.`,
+      revInc: (n, p) => `${name}'s savings grew by ${p}% over the year to £${n}. How much did ${name} start with?`,
+      revDec: (n, p) => `A hotel room costs £${n} a night after a ${p}% discount. Work out the original price.`,
+      change: (o, n, up, w) => `${name}'s savings ${up ? "grow" : "fall"} from £${o} to £${n}. Work out the percentage ${w}.` },
+    { money: false, // people at school
+      inc: (v, p) => `There are ${v} students at a school. The number increases by ${p}%. How many students are there now?`,
+      dec: (v, p) => `There are ${v} students at a school. The number decreases by ${p}%. How many students are there now?`,
+      revInc: (n, p) => `The number of students at a school rises by ${p}% to ${n}. How many students were there originally?`,
+      revDec: (n, p) => `The number of students at a school falls by ${p}% to ${n}. How many students were there originally?`,
+      change: (o, n, up, w) => `The number of students at a school changes from ${o} to ${n}. Work out the percentage ${w}.` },
+    { money: false, // visitors and followers
+      inc: (v, p) => `A website had ${v} visitors on Monday. On Tuesday the number of visitors was ${p}% higher. How many visitors were there on Tuesday?`,
+      dec: (v, p) => `${name} has ${v} followers online. After a mistake, ${p}% of them leave. How many followers does ${name} have now?`,
+      revInc: (n, p) => `After a ${p}% rise, ${name} has ${n} followers online. How many followers did ${name} have before?`,
+      revDec: (n, p) => `A website had ${n} visitors on Tuesday, which is ${p}% fewer than on Monday. How many visitors were there on Monday?`,
+      change: (o, n, up, w) => `A website had ${o} visitors on Monday and ${n} visitors on Tuesday. Work out the percentage ${w}.` },
+    { money: false, // match attendance
+      inc: (v, p) => `${v} fans went to a football match. At the next match the crowd is ${p}% bigger. How many fans are at the next match?`,
+      dec: (v, p) => `${v} fans went to a football match. At the next match the crowd is ${p}% smaller. How many fans are at the next match?`,
+      revInc: (n, p) => `The crowd at a football match rises by ${p}% to ${n}. How many fans were at the last match?`,
+      revDec: (n, p) => `The crowd at a football match falls by ${p}% to ${n}. How many fans were at the last match?`,
+      change: (o, n, up, w) => `A football crowd changes from ${o} fans to ${n} fans. Work out the percentage ${w}.` },
+  ];
+  const sc = pick(rng, all);
+  sc.fmt = sc.money ? mon : num;
+  return sc;
+}
+// "Work out p% of an amount" in a few settings.
+function ncFindPrompt(rng, p, amt) {
+  const name = pick(rng, ["Amir", "Priya", "Tom", "Chloe", "Ben", "Zara"]);
+  const t = pick(rng, [0, 1, 2, 3, 4, 5]);
+  const m = (v) => `£${v}`, n = (v) => `${v}`, kg = (v) => `${v} kg`, mt = (v) => `${v} m`;
+  const T = [
+    { f: m, q: `Work out ${p}% of £${amt}.` },
+    { f: n, q: `Work out ${p}% of ${amt}.` },
+    { f: m, q: `A shop takes ${p}% off a £${amt} price. How much money is taken off?` },
+    { f: n, q: `There are ${amt} pupils in a year group. ${p}% of them walk to school. How many pupils walk to school?` },
+    { f: m, q: `${name} saves ${p}% of £${amt}. How much does ${name} save?` },
+    { f: kg, q: `A bag holds ${amt} kg of rice. ${p}% of the rice is used. How many kilograms are used?` },
+  ][t];
+  return { fmt: T.f, prompt: T.q };
+}
 SUBTOPIC_BANK["percent-increase-noncalc"] = {
   topic: "Percentages", title: "Increase an amount by a percentage (non-calculator)", marks: 3,
   build(rng) {
     const p = pick(rng, [5, 10, 15, 20, 25, 30, 40, 50]);
-    const amt = 20 * seededInt(rng, 1, 8);
-    const money = pick(rng, [true, true, false]);
-    const fmt = (v) => (money ? `£${v}` : `${v}`);
-    const { how, change } = qePctStep(p, amt, fmt);
-    const item = pick(rng, ["jacket", "bike", "games console", "pair of trainers", "coat", "watch"]);
-    const grp = pick(rng, ["students at a school", "members of a club", "fans at a match"]);
-    const prompt = money
-      ? pick(rng, [
-          `A ${item} costs ${fmt(amt)}. The price is increased by ${p}%. Work out the new price. You must not use a calculator.`,
-          `Increase ${fmt(amt)} by ${p}%. You must not use a calculator.`,
-        ])
-      : `There are ${amt} ${grp}. The number increases by ${p}%. How many ${grp.split(" ")[0]} are there now? You must not use a calculator.`;
-    return { prompt, answer: `${how}; ${fmt(amt)} + ${fmt(change)} = ${fmt(amt + change)}` };
+    const S = ncScenario(rng);
+    const amt = ncAmount(rng, p);
+    const { how, change } = qePctStep(p, amt, S.fmt);
+    const prompt = pick(rng, [true, true, false]) && S.money
+      ? `Increase £${amt} by ${p}%. You must not use a calculator.`
+      : `${S.inc(amt, p)} You must not use a calculator.`;
+    return { prompt, answer: `${how}; ${S.fmt(amt)} + ${S.fmt(change)} = ${S.fmt(amt + change)}` };
   },
 };
 SUBTOPIC_BANK["percent-decrease-noncalc"] = {
   topic: "Percentages", title: "Decrease an amount by a percentage (non-calculator)", marks: 3,
   build(rng) {
     const p = pick(rng, [5, 10, 15, 20, 25, 30, 40, 50]);
-    const amt = 20 * seededInt(rng, 1, 8);
-    const money = pick(rng, [true, true, false]);
-    const fmt = (v) => (money ? `£${v}` : `${v}`);
-    const { how, change } = qePctStep(p, amt, fmt);
-    const item = pick(rng, ["jacket", "bike", "games console", "pair of trainers", "coat", "watch"]);
-    const grp = pick(rng, ["students at a school", "members of a club", "fans at a match"]);
-    const prompt = money
-      ? pick(rng, [
-          `A ${item} costs ${fmt(amt)}. In a sale the price is reduced by ${p}%. Work out the sale price. You must not use a calculator.`,
-          `Decrease ${fmt(amt)} by ${p}%. You must not use a calculator.`,
-        ])
-      : `There are ${amt} ${grp}. The number decreases by ${p}%. How many ${grp.split(" ")[0]} are there now? You must not use a calculator.`;
-    return { prompt, answer: `${how}; ${fmt(amt)} − ${fmt(change)} = ${fmt(amt - change)}` };
+    const S = ncScenario(rng);
+    const amt = ncAmount(rng, p);
+    const { how, change } = qePctStep(p, amt, S.fmt);
+    const prompt = pick(rng, [true, true, false]) && S.money
+      ? `Decrease £${amt} by ${p}%. You must not use a calculator.`
+      : `${S.dec(amt, p)} You must not use a calculator.`;
+    return { prompt, answer: `${how}; ${S.fmt(amt)} − ${S.fmt(change)} = ${S.fmt(amt - change)}` };
   },
 };
 SUBTOPIC_BANK["percent-of-amount-noncalc"] = {
   topic: "Percentages", title: "Find a percentage of an amount (non-calculator)", marks: 2,
   build(rng) {
     const p = pick(rng, [5, 10, 15, 20, 25, 30, 35, 40, 50, 60, 75]);
-    const amt = 20 * seededInt(rng, 1, 10);
-    const unit = pick(rng, ["£", "£", "kg", "m", ""]);
-    const fmt = (v) => (unit === "£" ? `£${v}` : unit ? `${v} ${unit}` : `${v}`);
-    const { how } = qePctStep(p, amt, fmt);
-    return { prompt: `Work out ${p}% of ${fmt(amt)}. You must not use a calculator.`, answer: how };
+    const amt = ncAmount(rng, p);
+    const F = ncFindPrompt(rng, p, amt);
+    const { how } = qePctStep(p, amt, F.fmt);
+    return { prompt: `${F.prompt} You must not use a calculator.`, answer: how };
   },
 };
 SUBTOPIC_BANK["percent-reverse-noncalc"] = {
   topic: "Percentages", title: "Reverse percentage (non-calculator)", marks: 3,
-  // Friendly percentages only (the new value is 90/80/75/70/60/50% or 110/120%
-  // of the original) and a small original (40 to 160, a multiple of 20), so every step
-  // is a clean mental division: find 10% (or 25%), then scale up to 100%.
+  // Decrease by a multiple of 10 or 25 (new value 90/80/75/70/60/50%), or increase by 10% or 20%
+  // (110/120%). The building block u (10%, 25% or 20% of the original) is a times-table number or a
+  // multiple of one (see ncBlock) and the new value is u x (a number from 3 to 11).
   build(rng) {
     const dec = pick(rng, [true, false]);
-    const r = dec ? pick(rng, [10, 20, 25, 30, 40, 50]) : pick(rng, [10, 20]); // decrease: multiples of 10 or 25; increase: 10% or 20% only
+    const r = dec ? pick(rng, [10, 20, 25, 30, 40, 50]) : pick(rng, [10, 20]);
     const N = dec ? 100 - r : 100 + r;
-    const original = 20 * seededInt(rng, 2, 8); // kept small: the skill is the method, not the arithmetic
-    const now = (original * N) / 100;
-    const money = pick(rng, [true, true, false]);
-    const fmt = (v) => (money ? `£${v}` : `${v}`);
-    const item = pick(rng, ["jacket", "pair of trainers", "games console", "bike", "coat", "watch"]);
-    let prompt;
-    if (money) {
-      prompt = dec
-        ? `A ${item} is reduced by ${r}% in a sale. The sale price is ${fmt(now)}. Work out the original price. You must not use a calculator.`
-        : `The price of a ${item} is increased by ${r}%. The new price is ${fmt(now)}. Work out the price before the increase. You must not use a calculator.`;
-    } else {
-      const grp = pick(rng, ["students at a school", "members of a club", "fans at a match"]);
-      prompt = dec
-        ? `The number of ${grp} falls by ${r}% to ${now}. How many were there originally? You must not use a calculator.`
-        : `The number of ${grp} rises by ${r}% to ${now}. How many were there originally? You must not use a calculator.`;
-    }
-    // Find a friendly chunk of the original (10%, 20%, 25% or 50%), then scale to 100%.
-    const unitFor = { 110: [10, 11, 10], 50: [10, 5, 10], 90: [10, 9, 10], 80: [10, 8, 10], 70: [10, 7, 10], 60: [10, 6, 10], 75: [25, 3, 4], 125: [25, 5, 4], 120: [20, 6, 5], 150: [50, 3, 2] };
+    // [size of the block as a % of the original, how many blocks make N%, blocks in 100%]
+    const unitFor = { 110: [10, 11, 10], 50: [10, 5, 10], 90: [10, 9, 10], 80: [10, 8, 10], 70: [10, 7, 10], 60: [10, 6, 10], 75: [25, 3, 4], 120: [20, 6, 5] };
     const [up, parts, scale] = unitFor[N];
-    const u = now / parts;
+    const u = ncBlock(rng);
+    const original = u * scale;
+    const now = u * parts;
+    const S = ncScenario(rng);
+    const fmt = S.fmt;
+    const prompt = `${dec ? S.revDec(now, r) : S.revInc(now, r)} You must not use a calculator.`;
     const working = `${N}% = ${fmt(now)}, so ${up}% = ${fmt(now)} ÷ ${parts} = ${fmt(u)}, and 100% = ${fmt(u)} × ${scale} = ${fmt(original)}`;
     return { prompt, answer: working };
   },
@@ -6998,7 +7105,7 @@ SUBTOPIC_BANK["angles-alternate"] = {
     const a = seededInt(rng, 30, 150);
     let pairs = [[["P", "SE"], ["Q", "NW"]], [["P", "SW"], ["Q", "NE"]]];
     let [pa, pb] = pick(rng, pairs);
-    if (rng() < 0.5) [pa, pb] = [pb, pa];
+    if (chance(rng, 0.5)) [pa, pb] = [pb, pa];
     return {
       prompt: `Two parallel lines are crossed by a transversal. Angle a and angle b are alternate angles. Angle a = ${a}°. Find the size of angle b.`,
       render: <ParallelLinesSVG phi={y7PhiFor(pa[1], a)} marks={[{ line: pa[0], quad: pa[1], label: `${a}\u00B0` }, { line: pb[0], quad: pb[1], label: "b", bold: true }]} />,
@@ -7012,7 +7119,7 @@ SUBTOPIC_BANK["angles-corresponding"] = {
   build(rng) {
     const a = seededInt(rng, 30, 150);
     const quad = pick(rng, ["NE", "NW", "SE", "SW"]);
-    const aOnP = rng() < 0.5;
+    const aOnP = chance(rng, 0.5);
     return {
       prompt: `Two parallel lines are crossed by a transversal. Angle a and angle b are corresponding angles. Angle a = ${a}°. Find the size of angle b.`,
       render: <ParallelLinesSVG phi={y7PhiFor(quad, a)} marks={[{ line: aOnP ? "P" : "Q", quad, label: `${a}\u00B0` }, { line: aOnP ? "Q" : "P", quad, label: "b", bold: true }]} />,
@@ -7028,7 +7135,7 @@ SUBTOPIC_BANK["angles-co-interior"] = {
     const b = 180 - a;
     let pairs = [[["P", "SE"], ["Q", "NE"]], [["P", "SW"], ["Q", "NW"]]];
     let [pa, pb] = pick(rng, pairs);
-    if (rng() < 0.5) [pa, pb] = [pb, pa];
+    if (chance(rng, 0.5)) [pa, pb] = [pb, pa];
     return {
       prompt: `Two parallel lines are crossed by a transversal. Angle a and angle b are co-interior (allied) angles. Angle a = ${a}°. Find the size of angle b.`,
       render: <ParallelLinesSVG phi={y7PhiFor(pa[1], a)} marks={[{ line: pa[0], quad: pa[1], label: `${a}\u00B0` }, { line: pb[0], quad: pb[1], label: "b", bold: true }]} />,
@@ -7044,7 +7151,7 @@ SUBTOPIC_BANK["angles-parallel-lines-two-step"] = {
     const b = 180 - a;
     const alt = [[["P", "SE"], ["Q", "NW"]], [["P", "SW"], ["Q", "NE"]]];
     let [pa, palt] = pick(rng, alt);
-    if (rng() < 0.5) [pa, palt] = [palt, pa];
+    if (chance(rng, 0.5)) [pa, palt] = [palt, pa];
     const q = palt[1];
     const supp = { NE: ["NW", "SE"], NW: ["NE", "SW"], SW: ["NW", "SE"], SE: ["NE", "SW"] }[q];
     const bq = pick(rng, supp);
@@ -7824,7 +7931,7 @@ SUBTOPIC_BANK["seq-missing-terms-linear"] = {
     const d = pick(rng, [2, 3, 4, 5, 6, 7, -3, -4, -5]);
     const f = d > 0 ? seededInt(rng, 1, 15) : seededInt(rng, 25, 50);
     const t = (i) => f + d * i;
-    if (rng() < 0.5) {
+    if (chance(rng, 0.5)) {
       return {
         prompt: `Fill in the missing terms of this linear sequence: ${y7sgn(t(0))}, __, __, __, ${y7sgn(t(4))}`,
         answer: `The difference is (${y7sgn(t(4))} − ${y7sgn(t(0))}) ÷ 4 = ${y7sgn(d)}, so the missing terms are ${y7sgn(t(1))}, ${y7sgn(t(2))}, ${y7sgn(t(3))}`,
@@ -7934,7 +8041,7 @@ SUBTOPIC_BANK["function-machine-find-operation"] = {
   topic: "Function Machines", title: "Find the missing step in a two-step function machine", marks: 2,
   build(rng) {
     const x = seededInt(rng, 2, 9), a = seededInt(rng, 2, 6), b = seededInt(rng, 1, 9);
-    const plus = rng() < 0.6;
+    const plus = chance(rng, 0.6);
     const mid = x * a;
     const out = plus ? mid + b : mid - b;
     return {
@@ -8016,7 +8123,7 @@ SUBTOPIC_BANK["place-value-write-in-words"] = {
     let s = String(seededInt(rng, 1, 9));
     for (let i = 1; i < len; i++) s += rng() < 0.3 ? "0" : String(seededInt(rng, 0, 9));
     const n = Number(s);
-    if (rng() < 0.5) return { prompt: `Write ${y7comma(n)} in words.`, answer: y7Words(n) };
+    if (chance(rng, 0.5)) return { prompt: `Write ${y7comma(n)} in words.`, answer: y7Words(n) };
     return { prompt: `Write "${y7Words(n)}" in digits.`, answer: y7comma(n) };
   },
 };
@@ -8057,7 +8164,7 @@ SUBTOPIC_BANK["estimate-over-under"] = {
     for (let tries = 0; tries < 60; tries++) {
       const a = pick(rng, pool), b = pick(rng, pool);
       if (a === b) continue;
-      const div = rng() < 0.3;
+      const div = chance(rng, 0.3);
       const ea = r1(a), eb = r1(b);
       if (div && (a < b || !Number.isInteger(ea / eb))) continue;
       const est = div ? ea / eb : ea * eb;
@@ -8080,7 +8187,7 @@ SUBTOPIC_BANK["multiply-divide-by-powers-of-10"] = {
     const base = pick(rng, [() => seededInt(rng, 3, 999), () => seededInt(rng, 11, 999) / 10, () => seededInt(rng, 101, 999) / 100]);
     const a = base();
     const p = pick(rng, [10, 100, 1000]);
-    const times = rng() < 0.5;
+    const times = chance(rng, 0.5);
     const res = times ? a * p : a / p;
     return { prompt: `Work out ${y7num(a)} ${times ? "×" : "÷"} ${p}`, answer: y7num(res) };
   },
@@ -8090,7 +8197,7 @@ SUBTOPIC_BANK["multiply-divide-by-0.1-0.01"] = {
   build(rng) {
     const a = pick(rng, [3, 7, 12, 45, 60, 0.5, 2.4, 8.5, 36, 9]);
     const dv = pick(rng, [0.1, 0.01]);
-    const times = rng() < 0.5;
+    const times = chance(rng, 0.5);
     const res = times ? a * dv : a / dv;
     const p = dv === 0.1 ? 10 : 100;
     return {
@@ -8188,7 +8295,7 @@ SUBTOPIC_BANK["equivalent-fraction-missing"] = {
     let n, d;
     do { d = seededInt(rng, 3, 12); n = seededInt(rng, 1, d - 1); } while (gcd(n, d) !== 1);
     const k = seededInt(rng, 2, 9);
-    if (rng() < 0.5) {
+    if (chance(rng, 0.5)) {
       return {
         prompt: <><Frac n={n} d={d} /> = <Frac n="?" d={d * k} /> Find the missing numerator.</>,
         answer: <>{n} × {k} = {n * k}</>,
@@ -8276,11 +8383,11 @@ SUBTOPIC_BANK["percent-of-amount-mental"] = {
   topic: "Percentages", title: "Find a percentage of an amount without a calculator", marks: 1,
   build(rng) {
     const p = pick(rng, [10, 5, 20, 25, 50, 15, 30, 40, 75]);
-    const amt = seededInt(rng, 1, 20) * 20;
+    const amt = ncAmount(rng, p);
     const unit = pick(rng, ["", "£", "£"]);
     const val = (amt * p) / 100;
     const hint = {
-      10: "divide by 10", 5: "10% is " + amt / 10 + ", so 5% is half of that", 20: "divide by 10, then double", 25: "divide by 4", 50: "halve it",
+      10: "divide by 10", 5: "10% is " + amt / 10 + ", so 5% is half of that", 20: "divide by 10, then double", 25: "divide by 4", 50: "find 10%, then multiply by 5",
       15: "10% + 5%", 30: "find 10%, then multiply by 3", 40: "find 10%, then multiply by 4", 75: "find 25%, then multiply by 3",
     }[p];
     return { prompt: `Work out ${p}% of ${unit}${amt}`, answer: `${unit}${y7num(val)} (${hint})` };
@@ -8291,7 +8398,7 @@ SUBTOPIC_BANK["percent-increase-decrease"] = {
   build(rng) {
     const p = pick(rng, [5, 10, 15, 20, 25, 30, 40, 50]);
     const amt = seededInt(rng, 2, 20) * 20;
-    const up = rng() < 0.5;
+    const up = chance(rng, 0.5);
     const change = (amt * p) / 100;
     const res = up ? amt + change : amt - change;
     const item = pick(rng, ["jacket", "bike", "games console", "pair of trainers", "coat"]);
@@ -8402,7 +8509,7 @@ SUBTOPIC_BANK["time-units-convert"] = {
 SUBTOPIC_BANK["speed-calc"] = {
   topic: "Speed, Distance & Time", title: "Calculate a speed", marks: 2,
   build(rng) {
-    if (rng() < 0.7) {
+    if (chance(rng, 0.7)) {
       const s = pick(rng, [12, 15, 20, 24, 30, 36, 40, 45, 48, 50, 60, 64, 72]);
       const t = seededInt(rng, 2, 6);
       const v = pick(rng, ["car", "coach", "train", "lorry"]);
@@ -8460,7 +8567,7 @@ SUBTOPIC_BANK["triangular-numbers"] = {
       const n = seededInt(rng, 6, 12);
       return { prompt: `What is the ${n}th triangular number?`, answer: `1 + 2 + ... + ${n} = ${tri(n)}` };
     }
-    const isTri = rng() < 0.5;
+    const isTri = chance(rng, 0.5);
     const n = seededInt(rng, 5, 11);
     const v = isTri ? tri(n) : tri(n) + pick(rng, [1, 2]);
     return { prompt: `Is ${v} a triangular number? Give a reason.`, answer: isTri ? `Yes: ${v} is the ${n}th triangular number (1 + 2 + ... + ${n}).` : `No: the triangular numbers near ${v} are ${tri(n)} and ${tri(n + 1)}.` };
@@ -8956,7 +9063,7 @@ SUBTOPIC_BANK["currency-convert"] = {
   topic: "Proportion", title: "Convert between currencies", marks: 2,
   build(rng) {
     const [cur, sym, rate] = pick(rng, [["euros", "€", 1.15], ["US dollars", "$", 1.25], ["euros", "€", 1.2], ["Australian dollars", "A$", 1.9], ["Swiss francs", "CHF ", 1.1]]);
-    if (rng() < 0.5) {
+    if (chance(rng, 0.5)) {
       const gbp = seededInt(rng, 2, 30) * 10;
       return { prompt: `The exchange rate is £1 = ${sym}${rate}. Convert £${gbp} into ${cur}.`, answer: `${gbp} × ${rate} = ${sym}${y7num(Math.round(gbp * rate * 100) / 100)}` };
     }
@@ -8971,7 +9078,7 @@ SUBTOPIC_BANK["scale-map-distance"] = {
     const scale = pick(rng, [20000, 25000, 50000, 100000]);
     const cm = pick(rng, [2, 2.5, 3, 4, 4.5, 5, 6, 7.5, 8]);
     const km = (cm * scale) / 100000;
-    if (rng() < 0.6) {
+    if (chance(rng, 0.6)) {
       return {
         prompt: `The map has a scale of 1 : ${y7comma(scale)}. The distance between towns A and B on the map is ${y7num(cm)} cm. Work out the real distance between the towns, in km.`,
         render: <MapDistanceSVG aLabel="A" bLabel="B" lengthLabel={`${y7num(cm)} cm`} />,
@@ -9005,7 +9112,7 @@ SUBTOPIC_BANK["alg-classify-type"] = {
 SUBTOPIC_BANK["form-expression-perimeter"] = {
   topic: "Algebraic Expressions", title: "Write an expression for the perimeter of a shape", marks: 2,
   build(rng) {
-    if (rng() < 0.55) {
+    if (chance(rng, 0.55)) {
       const a = seededInt(rng, 1, 5), b = seededInt(rng, 1, 9), c = seededInt(rng, 1, 4), d = seededInt(rng, 1, 8);
       const A = 2 * (a + c), B = 2 * (b + d);
       return {
@@ -9041,7 +9148,7 @@ SUBTOPIC_BANK["alg-directed-simplify"] = {
 SUBTOPIC_BANK["coord-fourth-vertex"] = {
   topic: "Coordinates", title: "Find the fourth vertex of a rectangle or parallelogram", marks: 2,
   build(rng) {
-    const rect = rng() < 0.6;
+    const rect = chance(rng, 0.6);
     const x1 = seededInt(rng, -5, -2), x2 = seededInt(rng, 2, 5), y1 = seededInt(rng, -5, -2), y2 = seededInt(rng, 2, 5);
     if (rect) {
       return {
@@ -9068,7 +9175,7 @@ SUBTOPIC_BANK["line-equation-axis-parallel"] = {
   build(rng) {
     let k = seededInt(rng, -5, 5);
     if (k === 0) k = 3;
-    const horizontal = rng() < 0.5;
+    const horizontal = chance(rng, 0.5);
     const line = horizontal ? { x1: -6, y1: k, x2: 6, y2: k } : { x1: k, y1: -6, x2: k, y2: 6 };
     const pts = [-2, 0, 2].map((t) => (horizontal ? { x: t * 2, y: k, label: "" } : { x: k, y: t * 2, label: "" }));
     return {
@@ -9147,7 +9254,7 @@ SUBTOPIC_BANK["frac-multiply-two"] = {
 SUBTOPIC_BANK["frac-reciprocal"] = {
   topic: "Fractions", title: "Find a reciprocal", marks: 1,
   build(rng) {
-    if (rng() < 0.6) {
+    if (chance(rng, 0.6)) {
       let a, b;
       do { b = seededInt(rng, 2, 11); a = seededInt(rng, 1, 11); } while (a === b || gcd(a, b) !== 1);
       return { prompt: <>Write down the reciprocal of <Frac n={a} d={b} />.</>, answer: <><Frac n={b} d={a} />{b % a === 0 && <> = {b / a}</>}</> };
@@ -9255,7 +9362,7 @@ SUBTOPIC_BANK["density-find-mass-volume"] = {
     const l = seededInt(rng, 3, 10), w = seededInt(rng, 2, 8), h = seededInt(rng, 2, 8);
     const V = l * w * h;
     const d = pick(rng, [2, 3, 4, 5, 6, 8, 9]);
-    if (rng() < 0.5) {
+    if (chance(rng, 0.5)) {
       return {
         prompt: `The diagram shows a cuboid made of a material with density ${d} g/cm³. Work out the mass of the cuboid.`,
         render: <SolidSVG kind="cuboid" labels={{ l: `${l} cm`, w: `${w} cm`, h: `${h} cm` }} />,
@@ -9300,7 +9407,7 @@ function y8IneqSpec(rng) {
   const t = seededInt(rng, -4, 4);
   if (kind === "between") {
     const lo = seededInt(rng, -5, 0), hi = lo + seededInt(rng, 2, 6);
-    const loC = rng() < 0.5, hiC = rng() < 0.5;
+    const loC = chance(rng, 0.5), hiC = chance(rng, 0.5);
     return { text: `${y7sgn(lo)} ${loC ? "≤" : "<"} x ${hiC ? "≤" : "<"} ${y7sgn(hi)}`, segs: [{ a: lo, aClosed: loC, b: hi, bClosed: hiC }] };
   }
   const sym = { gt: ">", ge: "≥", lt: "<", le: "≤" }[kind];
@@ -9405,11 +9512,36 @@ SUBTOPIC_BANK["percent-multiplier"] = {
   topic: "Percentages", title: "Use a multiplier for a percentage change", marks: 2,
   build(rng) {
     const p = pick(rng, [5, 10, 12, 15, 20, 25, 30, 35, 40]);
-    const up = rng() < 0.5;
+    const up = chance(rng, 0.5);
     const mult = Math.round((1 + (up ? p : -p) / 100) * 1000) / 1000;
-    if (rng() < 0.5) return { prompt: `Write down the multiplier for a ${p}% ${up ? "increase" : "decrease"}.`, answer: `${y7num(mult)} (${up ? "100% + " : "100% − "}${p}% = ${100 + (up ? p : -p)}% = ${y7num(mult)})` };
+    if (chance(rng, 0.5)) return { prompt: `Write down the multiplier for a ${p}% ${up ? "increase" : "decrease"}.`, answer: `${y7num(mult)} (${up ? "100% + " : "100% − "}${p}% = ${100 + (up ? p : -p)}% = ${y7num(mult)})` };
     const amt = seededInt(rng, 2, 40) * 10;
     return { prompt: `Use a multiplier to ${up ? "increase" : "decrease"} £${amt} by ${p}%.`, answer: `${amt} × ${y7num(mult)} = £${y7num(Math.round(amt * mult * 100) / 100)}` };
+  },
+};
+SUBTOPIC_BANK["percent-change-noncalc"] = {
+  topic: "Percentages", title: "Work out a percentage change (non-calculator)", marks: 3,
+  // Original chosen by ncAmount (1-12 times-table steps only) and a friendly percentage (every one is a fraction
+  // with a denominator that divides 100), so change / original simplifies to a
+  // fraction that is easy to turn into a percentage without a calculator.
+  build(rng) {
+    const p = pick(rng, [5, 10, 15, 20, 25, 30, 40, 50, 60, 75]);
+    const old = ncAmount(rng, p);
+    const up = chance(rng, 0.5);
+    const c = (old * p) / 100;
+    const nw = up ? old + c : old - c;
+    const S = ncScenario(rng);
+    const fmt = S.fmt;
+    const m = fmt;
+    const verb = pick(rng, ["increase", "change"]);
+    const w = verb === "change" ? "change" : up ? "increase" : "decrease";
+    const g = gcd(c, old);
+    const n = c / g, d = old / g;
+    const prompt = `${S.change(old, nw, up, w)} You must not use a calculator.`;
+    return {
+      prompt,
+      answer: <>Change = {m(Math.abs(nw - old))}; <Frac n={m(c)} d={m(old)} />{g > 1 ? <> = <Frac n={n} d={d} /></> : null} = {p}% {up ? "increase" : "decrease"}</>,
+    };
   },
 };
 SUBTOPIC_BANK["percent-change-find"] = {
@@ -9417,7 +9549,7 @@ SUBTOPIC_BANK["percent-change-find"] = {
   build(rng) {
     const old = seededInt(rng, 2, 20) * 20;
     const p = pick(rng, [5, 10, 15, 20, 25, 30, 40, 50]);
-    const up = rng() < 0.5;
+    const up = chance(rng, 0.5);
     const nw = old + (up ? 1 : -1) * (old * p) / 100;
     const item = pick(rng, ["price", "population", "number of members"]);
     return {
@@ -9464,7 +9596,7 @@ SUBTOPIC_BANK["outlier-dotplot"] = {
     const base = seededInt(rng, 8, 14);
     const vals = [];
     while (vals.length < 7) vals.push(base + seededInt(rng, 0, 5));
-    const high = rng() < 0.5;
+    const high = chance(rng, 0.5);
     const out = high ? base + seededInt(rng, 13, 16) : Math.max(1, base - seededInt(rng, 7, 9));
     const all = vals.concat([out]);
     const mean = (arr) => arr.reduce((s, v) => s + v, 0) / arr.length;
@@ -9481,9 +9613,9 @@ SUBTOPIC_BANK["outlier-dotplot"] = {
 SUBTOPIC_BANK["compare-distributions"] = {
   topic: "Averages & Range", title: "Compare two distributions", marks: 2,
   build(rng) {
-    const mA = seededInt(rng, 40, 70), mB = mA + seededInt(rng, 3, 10) * (rng() < 0.5 ? 1 : -1);
+    const mA = seededInt(rng, 40, 70), mB = mA + seededInt(rng, 3, 10) * (chance(rng, 0.5) ? 1 : -1);
     const rA = seededInt(rng, 8, 20), rB = rA + seededInt(rng, 6, 15);
-    const swap = rng() < 0.5;
+    const swap = chance(rng, 0.5);
     const [m1, r1, m2, r2] = swap ? [mB, rB, mA, rA] : [mA, rA, mB, rB];
     return {
       prompt: `Class P has a mean test score of ${m1} and a range of ${r1}. Class Q has a mean test score of ${m2} and a range of ${r2}. Compare the two classes' scores, making one comment about the average and one about the spread.`,
@@ -9569,7 +9701,7 @@ SUBTOPIC_BANK["angles-parallel-algebra"] = {
       : type === "corresponding" ? ["NE", "NW", "SE", "SW"].map((q) => [["P", q], ["Q", q]])
       : [[["P", "SE"], ["Q", "NE"]], [["P", "SW"], ["Q", "NW"]]];
     let [pa, pb] = pick(rng, pairs);
-    if (rng() < 0.5) [pa, pb] = [pb, pa];
+    if (chance(rng, 0.5)) [pa, pb] = [pb, pa];
     let x0, a, c, b, d, v, tries = 0;
     do {
       x0 = seededInt(rng, 8, 25); a = seededInt(rng, 2, 5); c = seededInt(rng, 1, 4); b = seededInt(rng, 5, 40);
@@ -9736,8 +9868,8 @@ SUBTOPIC_BANK["circle-facts-circumference-area"] = {
   topic: "Circle Facts", title: "Circumference or area from the radius or diameter", marks: 2,
   build(rng) {
     const r = seededInt(rng, 3, 12);
-    const useD = rng() < 0.4;
-    const wantArea = rng() < 0.5;
+    const useD = chance(rng, 0.4);
+    const wantArea = chance(rng, 0.5);
     const dim = useD ? 2 * r : r;
     return {
       prompt: `The diagram shows a circle with ${useD ? "diameter" : "radius"} ${dim} cm. Calculate its ${wantArea ? "area" : "circumference"}. Give your answer in terms of π.`,
@@ -9755,7 +9887,7 @@ SUBTOPIC_BANK["circle-arc-sector"] = {
     for (let tries = 0; tries < 200; tries++) {
       const r = pick(rng, [6, 8, 9, 10, 12, 15]);
       const angle = pick(rng, [30, 45, 60, 90, 120, 180, 270, 72, 40]);
-      const area = rng() < 0.5;
+      const area = chance(rng, 0.5);
       const k = area ? (angle * r * r) / 360 : (angle * 2 * r) / 360;
       if ((k * 4) % 1 !== 0) continue;
       return {
@@ -9775,7 +9907,7 @@ SUBTOPIC_BANK["circle-compound"] = {
   build(rng) {
     const w = pick(rng, [6, 8, 10, 12, 14]);
     const h = seededInt(rng, 4, 12);
-    const area = rng() < 0.5;
+    const area = chance(rng, 0.5);
     const val = area ? w * h + (Math.PI * (w / 2) ** 2) / 2 : w + 2 * h + (Math.PI * w) / 2;
     return {
       prompt: `The diagram shows a rectangle with a semicircle on one end. Work out the ${area ? "area" : "perimeter"} of the shape. Give your answer to 1 decimal place.`,
@@ -9823,7 +9955,7 @@ SUBTOPIC_BANK["seq-is-term-of-sequence"] = {
   build(rng) {
     const a = seededInt(rng, 2, 8), b = seededInt(rng, -3, 9);
     const n = seededInt(rng, 8, 30);
-    const isTerm = rng() < 0.5;
+    const isTerm = chance(rng, 0.5);
     const target = a * n + b + (isTerm ? 0 : seededInt(rng, 1, a - 1));
     const nn = (target - b) / a;
     return {
@@ -11017,8 +11149,8 @@ SUBTOPIC_BANK["frac-compare-make-same-denom"] = {
     const coprime = [[2, 3], [3, 4], [2, 5], [3, 5], [4, 5], [3, 7]];
     let out = null;
     for (let t = 0; t < 60 && !out; t++) {
-      let [d1, d2] = pick(rng, rng() < 0.7 ? multiples : coprime);
-      if (rng() < 0.5) [d1, d2] = [d2, d1];
+      let [d1, d2] = pick(rng, chance(rng, 0.7) ? multiples : coprime);
+      if (chance(rng, 0.5)) [d1, d2] = [d2, d1];
       const n1 = seededInt(rng, 1, d1 - 1), n2 = seededInt(rng, 1, d2 - 1);
       const L = lcm2(d1, d2), c1 = (n1 * L) / d1, c2 = (n2 * L) / d2;
       if (c1 !== c2) out = { d1, d2, n1, n2, L, c1, c2 };
@@ -11087,17 +11219,11 @@ SUBTOPIC_BANK["percent-express-simplify"] = {
 SUBTOPIC_BANK["percent-increase-decrease-easy"] = {
   topic: "Percentages", title: "Increase or decrease an amount by an easy percentage (no calculator)", marks: 2,
   build(rng) {
-    // Easy percentages only, with amounts picked so every step can be done in your head.
-    const pool = {
-      10: [30, 40, 60, 80, 90, 120, 150, 200, 250], 20: [20, 40, 60, 80, 100, 120, 150, 200],
-      25: [8, 12, 16, 20, 24, 32, 40, 60, 80, 100, 120, 160], 30: [20, 30, 40, 50, 60, 80, 100, 200],
-      40: [20, 30, 40, 50, 60, 80, 100, 150, 200], 50: [10, 24, 36, 50, 70, 90, 120, 150, 200],
-      75: [8, 12, 16, 20, 24, 40, 60, 80, 100, 120, 160],
-    };
-    const p = pick(rng, Object.keys(pool).map(Number));
-    const amt = pick(rng, pool[p]);
+    // Easy percentages only, with amounts picked (ncAmount) so every step is a 1-12 times-table fact.
+    const p = pick(rng, [10, 20, 25, 30, 40, 50, 75]);
+    const amt = ncAmount(rng, p);
     const change = (amt * p) / 100;
-    const up = rng() < 0.5;
+    const up = chance(rng, 0.5);
     const res = up ? amt + change : amt - change;
     const form = pick(rng, ["plain", "shop"]);
     const item = pick(rng, ["jacket", "bike", "games console", "pair of trainers", "coat", "watch"]);
@@ -11545,7 +11671,7 @@ SUBTOPIC_BANK["frequency-tree-complete"] = {
     const a = seededInt(rng, Math.round(total * 0.4), Math.round(total * 0.6)), b = total - a;
     const a1 = seededInt(rng, Math.round(a * 0.3), Math.round(a * 0.7)), a2 = a - a1;
     const b1 = seededInt(rng, Math.round(b * 0.3), Math.round(b * 0.7)), b2 = b - b1;
-    const useNo = rng() < 0.4;
+    const useNo = chance(rng, 0.4);
     const givenA = useNo ? a2 : a1, givenB = useNo ? b2 : b1, phrase = useNo ? ctx.no : ctx.yes;
     const lab = (t) => (t.startsWith("do not ") ? "do not\n" + t.slice(7) : t);
     const mk = (vals) => ({
@@ -11576,7 +11702,7 @@ SUBTOPIC_BANK["conversion-graph-read"] = {
       { xLabel: "Gallons", yLabel: "Litres", unitX: "gallons", unitY: "litres", xMax: 20, yMax: 100, xStep: 5, xMinor: 1, yStep: 20, yMinor: 5, factor: 4.5 },
     ];
     const pr = pick(rng, pairs);
-    const forward = rng() < 0.7;
+    const forward = chance(rng, 0.7);
     const graph = <ScaledLineGraphSVG points={[{ x: 0, y: 0 }, { x: pr.xMax, y: pr.xMax * pr.factor }]} xMax={pr.xMax} yMax={pr.yMax} xStep={pr.xStep} yStep={pr.yStep} xMinor={pr.xMinor} yMinor={pr.yMinor} xLabel={pr.xLabel} yLabel={pr.yLabel} />;
     if (forward) {
       const readX = seededInt(rng, 2, Math.floor(pr.xMax / pr.xMinor) - 2) * pr.xMinor;
@@ -11649,7 +11775,7 @@ SUBTOPIC_BANK["similar-shapes-find-length"] = {
     const AB = seededInt(rng, 4, 8);
     const BC = Math.max(3, Math.round(AB * pick(rng, [0.75, 1, 1.25, 1.5])));
     const PQ = AB * k, QR = BC * k;
-    const findLarge = rng() < 0.6;
+    const findLarge = chance(rng, 0.6);
     const ang = pick(rng, [62, 70, 78, 86]);
     return {
       prompt: findLarge
@@ -11669,7 +11795,7 @@ SUBTOPIC_BANK["similar-shapes-area-scale"] = {
     const k = pick(rng, [2, 3, 4]);
     const areaSmall = seededInt(rng, 4, 20);
     const areaLarge = areaSmall * k * k;
-    const askLarge = rng() < 0.5;
+    const askLarge = chance(rng, 0.5);
     const ang = pick(rng, [62, 70, 78]);
     return {
       prompt: askLarge
@@ -11961,6 +12087,7 @@ const SPARX_GCSE = {
   "parallel-or-perpendicular-classify": "U898",
   "percent-above-100": "U554",
   "percent-change-find": "U278",
+  "percent-change-noncalc": "U278",
   "percent-compound-increase": "U332",
   "percent-express-factor-100": "U925",
   "percent-express-simplify": "U925",
@@ -12348,6 +12475,7 @@ const SPARX_KS3 = {
   "order-decimals": "M522",
   "percent-above-100": "M437",
   "percent-change-find": "M533",
+  "percent-change-noncalc": "M533",
   "percent-express-factor-100": "M235",
   "percent-express-simplify": "M235",
   "percent-find-whole": "M528",
@@ -13028,6 +13156,7 @@ SUBTOPIC_TO_SPEC["inverse-functions-nonlinear"] = SUBTOPIC_TO_SPEC["inverse-func
 SUBTOPIC_TO_SPEC["composite-functions-expression"] = SUBTOPIC_TO_SPEC["composite-functions"];
 SUBTOPIC_TO_SPEC["percent-reverse-noncalc"] = SUBTOPIC_TO_SPEC["percent-reverse"];
 SUBTOPIC_TO_SPEC["percent-increase-noncalc"] = SUBTOPIC_TO_SPEC["percent-increase-decrease"];
+SUBTOPIC_TO_SPEC["percent-change-noncalc"] = SUBTOPIC_TO_SPEC["percent-change-find"];
 SUBTOPIC_TO_SPEC["percent-decrease-noncalc"] = SUBTOPIC_TO_SPEC["percent-increase-decrease"];
 SUBTOPIC_TO_SPEC["percent-of-amount-noncalc"] = SUBTOPIC_TO_SPEC["percent-of-amount"];
 SUBTOPIC_TO_SPEC["percent-increase-decrease-easy"] = SUBTOPIC_TO_SPEC["percent-increase-decrease"];
@@ -13867,13 +13996,13 @@ function buildNumberSkillsSpeedCheck(rng) {
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
   const COPRIME = [[1, 2], [1, 3], [2, 3], [1, 4], [3, 4], [1, 5], [2, 5], [3, 5]];
   const NON5 = [1, 2, 3, 4, 6, 7, 8, 9];
-  const half = () => seededInt(rng, 2, 9) + (rng() < 0.5 ? 0.5 : 0);
+  const half = () => seededInt(rng, 2, 9) + (chance(rng, 0.5) ? 0.5 : 0);
   const out = [];
   const q = (expr, answer) => out.push({ expr, size: 0.6, answer });
 
   // ---- Factors & multiples (6)
   { const ps = [13, 17, 19, 23, 29, 31, 37], cs = [21, 27, 33, 39, 49, 51, 57];
-    const isP = rng() < 0.5, n = pick(isP ? ps : cs);
+    const isP = chance(rng, 0.5), n = pick(isP ? ps : cs);
     q(`Is ${n} a prime number?`, isP ? "Yes" : "No"); }
   { const g = seededInt(rng, 2, 6), [p, r] = pick([[2, 3], [2, 5], [3, 4], [3, 5], [4, 5], [2, 7]].filter(([a, b]) => a * g <= 36 && b * g <= 36));
     q(`What is the HCF of ${g * p} and ${g * r}?`, g); }
@@ -13918,9 +14047,9 @@ function buildNumberSkillsSpeedCheck(rng) {
   // ---- Units & rates (6)
   { const [from, to, f] = pick([["m", "cm", 100], ["km", "m", 1000], ["cm", "mm", 10]]), v = half();
     q(`Convert ${v} ${from} to ${to}.`, Math.round(v * f)); }
-  { const [from, to] = pick([["kg", "g"], ["litres", "ml"]]), v = seededInt(rng, 1, 6) + (rng() < 0.5 ? 0.5 : 0);
+  { const [from, to] = pick([["kg", "g"], ["litres", "ml"]]), v = seededInt(rng, 1, 6) + (chance(rng, 0.5) ? 0.5 : 0);
     q(`Convert ${v} ${from} to ${to}.`, Math.round(v * 1000)); }
-  { if (rng() < 0.5) { const v = pick([1.5, 2.5, 3.5, 2, 3, 4]); q(`Convert ${v} hours to minutes.`, v * 60); }
+  { if (chance(rng, 0.5)) { const v = pick([1.5, 2.5, 3.5, 2, 3, 4]); q(`Convert ${v} hours to minutes.`, v * 60); }
     else { const m = pick([30, 90, 150, 210, 45, 15]); q(`Convert ${m} minutes to hours.`, m / 60); } }
   { const it = pick([["pen", "pens"], ["cake", "cakes"], ["bun", "buns"], ["ticket", "tickets"]]), n = pick([2, 4, 5, 10]), p = pick([10, 15, 20, 25, 30, 40, 50, 60, 75]);
     q(`${n} ${it[1]} cost £${((n * p) / 100).toFixed(2)}. How much does 1 ${it[0]} cost?`, `${p}p`); }
@@ -13997,7 +14126,7 @@ function buildTimesTablesSpeedCheck(rng) {
   while (facts.length < 24) add(seededInt(rng, 2, 12), seededInt(rng, 2, 12));
   const ops = shuffle([...Array(14).fill("x"), ...Array(10).fill("d")]);
   return shuffle(facts).map(([a, b], i) => {
-    const [p, q] = rng() < 0.5 ? [a, b] : [b, a];
+    const [p, q] = chance(rng, 0.5) ? [a, b] : [b, a];
     return ops[i] === "x" ? { expr: `${p} × ${q}`, answer: p * q } : { expr: `${p * q} ÷ ${p}`, answer: q };
   });
 }
@@ -14408,21 +14537,56 @@ function QuizEngine() {
     return out;
   }, [selected, targetCount, lengthMode]);
 
+  // The three versions of a question are built slot by slot. Each version has its own number stream
+  // (seeded as before, so deleting a question keeps the others steady), but they all share one
+  // structure stream derived from Version 1's seed: the same template, percentage, direction and
+  // context in every version, with different numbers. If that still gives two identical questions
+  // (a builder with a small fixed pool), the numbers are re-rolled and then the structure nudged until they differ.
+  // The same re-roll happens when a Percentages question has an amount equal to its percentage (percentClash).
   const versions = useMemo(() => {
-    return ["V1", "V2", "V3"].map((v) => {
-      const questions = effectiveIds.map((id, i) => {
-        const nonce = questionNonces[`${v}-${i}`] || 0;
-        const seed = (seedFor(idsKey, v, salt) + i * 104729 + nonce * 999983) >>> 0;
-        const rng = mulberry32(seed);
-        return { ...SUBTOPIC_BANK[id].build(rng), marks: SUBTOPIC_BANK[id].marks, sid: id };
+    const vids = ["V1", "V2", "V3"];
+    const built = { V1: [], V2: [], V3: [] };
+    effectiveIds.forEach((id, i) => {
+      const seedOf = (v) => (seedFor(idsKey, v, salt) + i * 104729 + (questionNonces[`${v}-${i}`] || 0) * 999983) >>> 0;
+      const structBase = (seedOf("V1") ^ 0x9e3779b9) >>> 0;
+      const sigs = [];
+      vids.forEach((v) => {
+        let q = null, sig = "";
+        // First re-roll just the numbers (nb); only if that cannot help, nudge the structure (sb).
+        search: for (let sb = 0; sb < 12; sb++) {
+          for (let nb = 0; nb < 6; nb++) {
+            const rng = mulberry32((seedOf(v) + nb * 31337) >>> 0);
+            rng.s = mulberry32((structBase + sb * 7919) >>> 0);
+            q = { ...SUBTOPIC_BANK[id].build(rng), marks: SUBTOPIC_BANK[id].marks, sid: id };
+            sig = questionSig(q);
+            if (!sigs.includes(sig) && !(SUBTOPIC_BANK[id].topic === "Percentages" && percentClash(q))) break search;
+          }
+        }
+        sigs.push(sig);
+        built[v].push(q);
       });
-      return { id: v, questions };
     });
+    return vids.map((v) => ({ id: v, questions: built[v] }));
   }, [idsKey, salt, effectiveIds, questionNonces]);
 
-  const regenerate = useCallback(() => { if (locked) return; setSalt((s) => s + 1); setQuestionNonces({}); }, [locked]);
+  // Keep the page where it is when a question is regenerated, deleted or dragged (belt and braces
+  // alongside the in-place rendering of the cards above).
+  const keepScroll = useRef(null);
+  const holdScroll = () => {
+    keepScroll.current = window.scrollY;
+    setTimeout(() => { keepScroll.current = null; }, 400);
+  };
+  React.useLayoutEffect(() => {
+    const y = keepScroll.current;
+    if (y == null) return;
+    keepScroll.current = null;
+    window.scrollTo(0, y);
+    requestAnimationFrame(() => window.scrollTo(0, y));
+  }, [questionNonces, questionOrder, salt, selected]);
+  const regenerate = useCallback(() => { if (locked) return; holdScroll(); setSalt((s) => s + 1); setQuestionNonces({}); }, [locked]);
   const regenerateQuestion = (index) => {
     if (locked) return;
+    holdScroll();
     setQuestionNonces((prev) => ({ ...prev, [`${activeVersion}-${index}`]: (prev[`${activeVersion}-${index}`] || 0) + 1 }));
   };
   const toggleSubtopic = (id) => {
@@ -14585,7 +14749,7 @@ function QuizEngine() {
     setQuestionOrder(decoded.order ?? []);
     setCustomLabel("Custom quiz (loaded from code)");
     const shape = decoded.lengthMode === "donow" ? "Do Now (4)" : decoded.lengthMode === "weekly" ? "Weekly Quiz" : `${decoded.ids.length} question${decoded.ids.length === 1 ? "" : "s"}`;
-    const base = `Quiz loaded: ${shape}, Version ${decoded.version.replace("V", "")}.`;
+    const base = `Quiz loaded: ${shape}, ${VERSION_LABELS[decoded.version] || decoded.version}.`;
     if (decoded.dropped > 0) {
       setCodeTone("warn");
       setCodeMessage(`${base} ${decoded.dropped} question${decoded.dropped === 1 ? "" : "s"} in the code couldn't be recognised and ${decoded.dropped === 1 ? "was" : "were"} left out.`);
@@ -14742,6 +14906,7 @@ function QuizEngine() {
   const visibleQuestions = active.questions.map((q, index) => ({ q, index }));
   const deleteQuestion = (index) => {
     if (locked) return;
+    holdScroll();
     // Deleting a question keeps the topic picker in sync with what is still in
     // the quiz (driving everything off `selected` means a "deleted" question can
     // never come back). It also leaves every OTHER question exactly as it was:
@@ -14807,6 +14972,7 @@ function QuizEngine() {
   }, [visibleQuestions, questionOrder]);
   const moveQuestion = (fromIndex, toIndex) => {
     if (locked || fromIndex === toIndex) return;
+    holdScroll();
     const base = orderedVisibleQuestions.map(({ index }) => index);
     const fromPos = base.indexOf(fromIndex);
     const toPos = base.indexOf(toIndex);
@@ -15070,6 +15236,9 @@ function QuizEngine() {
     );
   }
 
+  // Called as a plain function (not <QuestionBlock/>): it is defined inside the component, so as a
+  // component type it would be new on every render and React would rebuild every card each time,
+  // which made the page jump to the top when a question near the bottom was changed.
   function QuestionBlock({ q, number, onRegenerate, onDelete, handleProps, cardProps, isDragging, isDragOver, forceShowAnswers }) {
     // forceShowAnswers lets the "Save all versions as PDF" view show a
     // different mark-scheme visibility per version (see savingAllVersionsPdf
@@ -15092,7 +15261,7 @@ function QuizEngine() {
           background: isDragOver ? "var(--paper-hl)" : "var(--paper)",
         }}
       >
-        <div style={{ display: "flex", fontSize: 11.5, gap: 6, alignItems: "flex-start" }}>
+        <div style={{ display: "flex", fontSize: 15, lineHeight: 1.4, gap: 7, alignItems: "flex-start" }}>
           <span
             {...handleProps}
             className="no-print"
@@ -15171,8 +15340,9 @@ function QuizEngine() {
       <div key={`${versionData.id}-${pageIdx}`} className="quiz-page qe-paper">
         {/* Printed on every page (not just page 1) so a version stays
             identifiable even if pages get separated once printed. */}
-        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
-          <div className="qe-ver-pill">{VERSION_LABELS[versionData.id] || versionData.id}</div>
+        <div className="qe-ver-head">
+          <div className="qe-ver-title">{VERSION_LABELS[versionData.id] || versionData.id}</div>
+          <div className="qe-ver-sub">{customLabel ? customLabel : `${schemeKey.replace(/ \(.*\)$/, "")} · ${weekKey.split("—")[0].trim()}`}</div>
         </div>
         {pageIdx === 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 24, fontSize: 12, borderBottom: "2px solid var(--paper-rule)", paddingBottom: 10, marginBottom: 18, alignItems: "center" }}>
@@ -15209,18 +15379,19 @@ function QuizEngine() {
                 ? makeDragProps(index)
                 : { handleProps: {}, cardProps: {}, isDragging: false, isDragOver: false };
               return (
-                <QuestionBlock
-                  key={index}
-                  q={q}
-                  number={displayNumber}
-                  onRegenerate={interactive ? () => regenerateQuestion(index) : undefined}
-                  onDelete={interactive ? () => deleteQuestion(index) : undefined}
-                  handleProps={handleProps}
-                  cardProps={cardProps}
-                  isDragging={isDragging}
-                  isDragOver={isDragOver}
-                  forceShowAnswers={forceShowAnswersForThisVersion}
-                />
+                <React.Fragment key={index}>
+                  {QuestionBlock({
+                    q,
+                    number: displayNumber,
+                    onRegenerate: interactive ? () => regenerateQuestion(index) : undefined,
+                    onDelete: interactive ? () => deleteQuestion(index) : undefined,
+                    handleProps,
+                    cardProps,
+                    isDragging,
+                    isDragOver,
+                    forceShowAnswers: forceShowAnswersForThisVersion,
+                  })}
+                </React.Fragment>
               );
             })}
             {Array.from({ length: 3 - pageQuestions.length }).map((_, i) => (
@@ -15659,7 +15830,7 @@ function QuizEngine() {
                   title={
                     printBlocked
                       ? `Pick ${quizLength - selected.length} more question${quizLength - selected.length === 1 ? "" : "s"} before saving (${selected.length}/${quizLength})`
-                      : "Opens the print dialog with all 3 versions together — Version 1 with no mark scheme, Version 2 with the mark scheme, Version 3 with no mark scheme. Choose \"Save as PDF\" as the destination."
+                      : "Opens the print dialog with all 3 versions together — Do Now with no mark scheme, Revision with the mark scheme, Real Quiz with no mark scheme. Choose \"Save as PDF\" as the destination."
                   }
                 >
                   {savingAllVersionsPdf ? "Preparing…" : "💾 PDF, all versions"}
@@ -16137,10 +16308,14 @@ html,body{background:var(--bg)}
 .qe-paper.quiz-page{width:min(210mm,100%);min-width:560px;min-height:267mm;padding:26px 30px 30px}
 .qe-paper.sheet{width:210mm;height:267mm;padding:22px 28px 26px}
 .qe-ver-pill{font:800 .8rem var(--display);letter-spacing:.04em;text-transform:uppercase;color:var(--paper);background:var(--paper-ink);padding:5px 14px;border-radius:5px}
+.qe-ver-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:10px}
+.qe-ver-title{font:800 2.4rem/1 var(--display);letter-spacing:.05em;text-transform:uppercase;color:var(--paper-ink)}
+.qe-ver-sub{font:400 .78rem/1.2 var(--body);color:var(--paper-muted);text-align:right}
 .qe-mini{border:1px solid var(--paper-line);background:var(--paper-tool-bg);color:var(--paper-muted);border-radius:5px;font-size:10px;padding:0 5px;cursor:pointer}
 .qe-mini.danger{border-color:var(--paper-danger);background:var(--paper-danger-bg);color:var(--paper-danger)}
 .qe-mini:disabled{opacity:.4;cursor:not-allowed}
-.qe-ms{background:var(--paper-ok-bg);border:1px solid var(--paper-ok-line);border-radius:3px;padding:4px 7px;font-size:10.5px;margin-top:4px;overflow:auto}
+.quiz-question{font-family:"Atkinson Hyperlegible",Arial,Helvetica,sans-serif}
+.qe-ms{background:var(--paper-ok-bg);border:1px solid var(--paper-ok-line);border-radius:3px;padding:4px 7px;font-size:12.5px;margin-top:4px;overflow:auto}
 .qe-ms strong{color:var(--paper-ok)}
 
 /* Below ~1100px: stack the builder above the quiz and let the cards flow in columns */
@@ -16274,6 +16449,15 @@ const SPEED_CHECKS = [
 ];
 
 ReactDOM.createRoot(document.getElementById("root")).render(<QuizEngine />);
+
+
+
+
+
+
+
+
+
 
 
 
