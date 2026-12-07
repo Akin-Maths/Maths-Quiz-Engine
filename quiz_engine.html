@@ -1038,11 +1038,15 @@ function Mixed({ w, n, d }) {
 // elements; custom components and SVG are left alone.
 // Square root with the bar running over the whole radicand: the radical sign, then the radicand with a rule above it.
 function Surd({ children }) {
+  // The radical sign is an SVG (not the font's glyph) whose top stroke meets the bar exactly, so a square
+  // root looks the same on screen, in print and in the PDF whatever font is used.
   return (
-    <>
-      {"\u221a"}
-      <span style={{ borderTop: "1.3px solid currentColor", padding: "1px 2px 0 1px", marginLeft: -1 }}>{children}</span>
-    </>
+    <span style={{ display: "inline-block", position: "relative", paddingLeft: "0.62em", whiteSpace: "nowrap" }}>
+      <svg viewBox="0 0 10 20" preserveAspectRatio="none" aria-hidden="true" style={{ position: "absolute", left: 0, top: 0, width: "0.62em", height: "100%", overflow: "visible" }}>
+        <path d="M0.4 12.5 L2 11.2 L4.6 18.6 L9.6 0.75 L10.5 0.75" fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+      </svg>
+      <span style={{ display: "inline-block", borderTop: "1.5px solid currentColor", padding: "1px 2px 0 1px", lineHeight: 1.1 }}>{children}</span>
+    </span>
   );
 }
 // Splits a string at each "√" so the radicand (digits, a letter, or a bracketed expression, whose brackets are
@@ -16631,6 +16635,7 @@ const SPEED_CHECKS = [
 ];
 
 ReactDOM.createRoot(document.getElementById("root")).render(<QuizEngine />);
+
 
 
 
