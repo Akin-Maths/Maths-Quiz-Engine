@@ -1000,7 +1000,80 @@ function Mixed({ w, n, d }) {
 // letters in a prompt or answer, so the algebraic x never looks like the
 // multiplication sign. Walks strings, arrays, fragments and plain DOM
 // elements; custom components and SVG are left alone.
+// Square root with the bar running over the whole radicand: the radical sign, then the radicand with a rule above it.
+function Surd({ children }) {
+  return (
+    <>
+      {"\u221a"}
+      <span style={{ borderTop: "1.3px solid currentColor", padding: "1px 2px 0 1px", marginLeft: -1 }}>{children}</span>
+    </>
+  );
+}
+// Splits a string at each "√" so the radicand (digits, a letter, or a bracketed expression, whose brackets are
+// replaced by the bar) can be wrapped in <Surd>. `inner` formats the radicand and the text in between.
+function surdSplit(str, inner) {
+  const out = [];
+  let last = 0, k = 0;
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] !== "\u221a") continue;
+    let rad = null, end = i + 1;
+    if (str[i + 1] === "(") {
+      let depth = 0, j = i + 1;
+      for (; j < str.length; j++) { if (str[j] === "(") depth++; else if (str[j] === ")" && --depth === 0) break; }
+      if (j < str.length) { rad = str.slice(i + 2, j); end = j + 1; }
+    } else {
+      const m = /^(\d+(?:\.\d+)?|[A-Za-z])/.exec(str.slice(i + 1));
+      if (m) { rad = m[1]; end = i + 1 + m[1].length; }
+    }
+    if (rad === null) continue;
+    if (i > last) out.push(<React.Fragment key={`s${k++}`}>{inner(str.slice(last, i))}</React.Fragment>);
+    out.push(<Surd key={`s${k++}`}>{inner(rad)}</Surd>);
+    last = end; i = end - 1;
+  }
+  if (!out.length) return null;
+  if (last < str.length) out.push(<React.Fragment key={`s${k++}`}>{inner(str.slice(last))}</React.Fragment>);
+  return out;
+}
+// "√" then a number written as a separate JSX child ( √{a} ): wrap that child so the bar covers it.
+function fixRoots(arr) {
+  const out = [];
+  for (let i = 0; i < arr.length; i++) {
+    const c = arr[i], nx = arr[i + 1];
+    // "√(" ... ")" spread over several children (e.g. around a fraction): the bar replaces the brackets.
+    const open = typeof c === "string" ? /\u221a\(([^()]*)$/.exec(c) : null;
+    if (open) {
+      let j = i + 1;
+      while (j < arr.length && !(typeof arr[j] === "string" && arr[j].startsWith(")"))) j++;
+      if (j < arr.length) {
+        if (open.index > 0) out.push(c.slice(0, open.index));
+        out.push(<Surd key={`r${i}`}>{open[1] ? [open[1], ...arr.slice(i + 1, j)] : arr.slice(i + 1, j)}</Surd>);
+        const rest = arr[j].slice(1);
+        if (rest) out.push(rest);
+        i = j;
+        continue;
+      }
+    }
+    if (typeof c === "string" && c.endsWith("\u221a") && (typeof nx === "number" || (typeof nx === "string" && /^\d+(\.\d+)?$/.test(nx)))) {
+      if (c.length > 1) out.push(c.slice(0, -1));
+      out.push(<Surd key={`r${i}`}>{nx}</Surd>);
+      i++;
+    } else out.push(c);
+  }
+  return out;
+}
+// Surds only (used inside fractions, where the x/y italics of mathify are left alone).
+function surdify(node) {
+  if (typeof node === "string") return node.indexOf("\u221a") >= 0 ? (surdSplit(node, (t) => t) || node) : node;
+  if (Array.isArray(node)) return fixRoots(node).map((c, i) => { const r = surdify(c); return Array.isArray(r) ? <React.Fragment key={i}>{r}</React.Fragment> : r; });
+  if (React.isValidElement(node) && (node.type === React.Fragment || (typeof node.type === "string" && node.type !== "svg"))) {
+    const ch = node.props.children;
+    if (ch === undefined || ch === null) return node;
+    return React.cloneElement(node, undefined, ...fixRoots(Array.isArray(ch) ? ch : [ch]).map((c, i) => { const r = surdify(c); return Array.isArray(r) ? <React.Fragment key={i}>{r}</React.Fragment> : r; }));
+  }
+  return node;
+}
 function mathify(node) {
+  if (typeof node === "string" && node.indexOf("\u221a") >= 0) { const sp = surdSplit(node, mathify); if (sp) return sp; }
   if (typeof node === "string" && /[0-9A-Za-z)]\^-?\d/.test(node)) {
     // "8^2" -> a real superscript, never a caret
     const parts = node.split(/([0-9A-Za-z)])\^(-?\d+)/);
@@ -1025,11 +1098,12 @@ function mathify(node) {
     if (last < node.length) out.push(node.slice(last));
     return out;
   }
-  if (Array.isArray(node)) return node.map((c, i) => { const r = mathify(c); return Array.isArray(r) ? <React.Fragment key={i}>{r}</React.Fragment> : r; });
+  if (Array.isArray(node)) return fixRoots(node).map((c, i) => { const r = mathify(c); return Array.isArray(r) ? <React.Fragment key={i}>{r}</React.Fragment> : r; });
+  if (React.isValidElement(node) && node.type === Frac) return React.cloneElement(node, { n: surdify(node.props.n), d: surdify(node.props.d) });
   if (React.isValidElement(node) && (node.type === React.Fragment || (typeof node.type === "string" && node.type !== "svg"))) {
     const ch = node.props.children;
     if (ch === undefined || ch === null) return node;
-    return React.cloneElement(node, undefined, ...(Array.isArray(ch) ? ch : [ch]).map((c, i) => { const r = mathify(c); return Array.isArray(r) ? <React.Fragment key={i}>{r}</React.Fragment> : r; }));
+    return React.cloneElement(node, undefined, ...fixRoots(Array.isArray(ch) ? ch : [ch]).map((c, i) => { const r = mathify(c); return Array.isArray(r) ? <React.Fragment key={i}>{r}</React.Fragment> : r; }));
   }
   return node;
 }
