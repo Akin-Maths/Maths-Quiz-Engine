@@ -46,13 +46,17 @@ function mulberry32(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const seededInt = (rng, min, max) => min + Math.floor(rng() * (max - min + 1));
-// STRUCTURE draws (pick, chance) come from rng.s when the quiz engine supplies it, NUMBER draws
-// (seededInt, bare rng()) from rng itself. Versions 1-3 of one question share the structure stream
-// and differ in their numbers, so e.g. a 20% increase stays a 20% increase in every version.
-// Without rng.s (tests, speed checks) both come from the same stream, as before.
-const pick = (rng, arr) => arr[Math.floor((rng.s || rng)() * arr.length)];
-const chance = (rng, p) => (rng.s || rng)() < p;
+const seededInt = (rng, min, max) => min + Math.floor((rng.n || rng)() * (max - min + 1));
+// STRUCTURE draws (pick, chance and any bare rng() call: shuffles, which template, which letters) come
+// from rng itself, NUMBER draws (seededInt) from rng.n when the quiz engine supplies it. Versions 1-3
+// of one question share the structure stream (rng) and differ in their numbers (rng.n), so e.g. a 20%
+// increase stays a 20% increase in every version. Without rng.n (tests, speed checks) both come from
+// the same stream, as before. Use pick/chance for "what kind of question" and seededInt for the numbers.
+const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
+// pickN: like pick, but draws from the NUMBER stream, so the choice changes between the three versions.
+// Use pick for what kind of question it is (shared by Do Now / Revision / Real Quiz) and pickN for the values.
+const pickN = (rng, arr) => arr[Math.floor((rng.n || rng)() * arr.length)];
+const chance = (rng, p) => rng() < p;
 // A text fingerprint of a built question (prompt, diagram and answer) used to spot two versions
 // that came out identical. Walks the React element tree by hand (elements can be circular).
 // True when a percentage question has an amount equal to its percentage ("Work out 20% of 20",
@@ -71,6 +75,21 @@ function percentClash(q) {
   const pcts = [...t.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((m) => Number(m[1]));
   const others = [...t.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)(?![\d]|\.\d)(?!\s*%)/g)].map((m) => Number(m[1]));
   return others.some((v) => pcts.includes(v));
+}
+// Plain text of a prompt/answer node, and the "final answer" part of an answer: whatever follows the last
+// "=" (or the whole answer when there is none). The versions loop uses it so the three versions do not end
+// with the same answer even when the working shown is different.
+function plainText(n, d = 0) {
+  if (n == null || typeof n === "boolean" || d > 12) return "";
+  if (typeof n === "string" || typeof n === "number") return String(n);
+  if (Array.isArray(n)) return n.map((x) => plainText(x, d + 1)).join("");
+  if (typeof n === "object" && n.props) return plainText(n.props.children, d + 1) + (n.props.n != null || n.props.d != null ? `{${plainText(n.props.n, d + 1)}/${plainText(n.props.d, d + 1)}}` : "");
+  return "";
+}
+function answerKey(q) {
+  const t = plainText(q.answer).replace(/\s+/g, " ").trim();
+  const i = t.lastIndexOf("=");
+  return (i >= 0 ? t.slice(i + 1) : t).trim() + "##" + (q.answerRender ? questionSig({ answer: q.answerRender }) : "");
 }
 function questionSig(q) {
   const f = (n, d) => {
@@ -1785,11 +1804,12 @@ SUBTOPIC_BANK["solve-completing-square"] = {
 SUBTOPIC_BANK["solve-quadratic-formula"] = {
   topic: "Quadratic Formula", title: "Solve using the quadratic formula", marks: 3,
   build(rng) {
-    let a, b, c, D;
+    let b, c, D;
+    const a = pick(rng, [1, 2, 3]); // same leading coefficient in all three versions
     do {
-      a = seededInt(rng, 1, 3); b = seededInt(rng, -9, 9); c = seededInt(rng, -9, 9);
+      b = seededInt(rng, -9, 9); c = seededInt(rng, -9, 9);
       D = b * b - 4 * a * c;
-    } while (D < 0);
+    } while (D < 0 || b === 0);
     const x1 = ((-b + Math.sqrt(D)) / (2 * a)).toFixed(2);
     const x2 = ((-b - Math.sqrt(D)) / (2 * a)).toFixed(2);
     return {
@@ -2067,7 +2087,7 @@ SUBTOPIC_BANK["changing-subject-factorise"] = {
     if (variant === "letters") {
       const pool = ["a", "b", "c", "d", "e", "f", "g", "h", "m", "n", "p", "q", "r", "s", "t", "u", "v", "w"];
       const letters = [];
-      for (let i = 0; i < 4; i++) letters.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+      for (let i = 0; i < 4; i++) letters.push(pool.splice(seededInt(rng, 0, pool.length - 1), 1)[0]); // seededInt: the letters change between versions
       const [l1, l2, l3, l4] = letters;
       return {
         prompt: `Make x the subject of the formula ${l1}x + ${l2} = ${l3}x + ${l4}`,
@@ -2398,12 +2418,30 @@ SUBTOPIC_BANK["powers-zero-and-fractional"] = {
 
 /* Fractions */
 SUBTOPIC_BANK["frac-of-amount"] = {
-  topic: "Fractions", title: "Fraction of an amount", marks: 1,
+  topic: "Fractions", title: "Fraction of an amount (non-calculator)", marks: 2,
   build(rng) {
-    const denom = pick(rng, [3, 4, 5, 6, 8, 10]);
-    const numer = seededInt(rng, 1, denom - 1);
-    const amount = denom * seededInt(rng, 3, 30);
-    return { prompt: <>Work out <Frac n={numer} d={denom} /> of {amount}.</>, answer: `${(numer * amount) / denom}` };
+    // The fraction and the setting are structure (pick, so identical in all three versions); only the
+    // amount changes. The amount is the denominator times a 2-12 table number, so every step is a
+    // times-table fact, and it can never equal the denominator or the numerator.
+    const [numer, denom] = pick(rng, [[1, 3], [2, 3], [1, 4], [3, 4], [1, 5], [2, 5], [3, 5], [4, 5], [1, 6], [5, 6], [1, 8], [3, 8], [5, 8], [7, 8], [1, 10], [3, 10], [7, 10], [9, 10]]);
+    const name = pick(rng, ["Amir", "Priya", "Tom", "Chloe", "Ben", "Zara", "Leo", "Maya"]);
+    const t = pick(rng, [0, 1, 2, 3, 4, 5]);
+    const k = seededInt(rng, 2, 12);
+    const amount = denom * k, part = numer * k;
+    const m = (v) => `£${v}`, n = (v) => `${v}`, kg = (v) => `${v} kg`, mt = (v) => `${v} m`;
+    const T = [
+      { f: n, q: <>Work out <Frac n={numer} d={denom} /> of {amount}.</> },
+      { f: m, q: <>Work out <Frac n={numer} d={denom} /> of £{amount}.</> },
+      { f: n, q: <>There are {amount} students in a year group. <Frac n={numer} d={denom} /> of them walk to school. How many students walk to school?</> },
+      { f: m, q: <>{name} has £{amount}. {name} spends <Frac n={numer} d={denom} /> of the money on a present. How much does {name} spend?</> },
+      { f: kg, q: <>A bag holds {amount} kg of flour. <Frac n={numer} d={denom} /> of the flour is used. How many kilograms of flour are used?</> },
+      { f: mt, q: <>A rope is {amount} m long. {name} cuts off <Frac n={numer} d={denom} /> of the rope. How long is the piece that is cut off?</> },
+    ][t];
+    const how = numer === 1 ? `${amount} ÷ ${denom} = ${T.f(part)}` : `${amount} ÷ ${denom} = ${k}, then ${k} × ${numer} = ${T.f(part)}`;
+    return {
+      prompt: <>{T.q} You must not use a calculator.</>,
+      answer: how,
+    };
   },
 };
 SUBTOPIC_BANK["frac-multiply-mixed"] = {
@@ -3837,8 +3875,8 @@ SUBTOPIC_BANK["timetable-read"] = {
       return times;
     });
     const fmt = (mins) => { const h = Math.floor(mins / 60) % 24, m = mins % 60; return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`; };
-    const askBus = seededInt(rng, 0, 2);
-    const fromIdx = 0, toIdx = seededInt(rng, 1, 3);
+    const askBus = Math.floor(rng() * 3), toIdx = 1 + Math.floor(rng() * 3); // same bus and stop in all versions
+    const fromIdx = 0;
     const journeyMins = buses[askBus][toIdx] - buses[askBus][fromIdx];
     return {
       prompt: `The timetable shows bus times from ${stops[0]} to ${stops[3]}. How long does the ${["first", "second", "third"][askBus]} bus take to travel from ${stops[fromIdx]} to ${stops[toIdx]}?`,
@@ -4155,7 +4193,7 @@ SUBTOPIC_BANK["multiplicative-recipe-scaling"] = {
     const baseServings = pick(rng, [4, 6, 8]);
     const multiplier = pick(rng, [1.5, 2, 2.5, 3]);
     const newServings = Math.round(baseServings * multiplier);
-    const askIdx = seededInt(rng, 0, ingredients.length - 1);
+    const askIdx = Math.floor(rng() * ingredients.length); // which ingredient is asked about: shared
     const scaledAmt = ingredients[askIdx].amt * multiplier;
     return {
       prompt: `A recipe for ${baseServings} people needs ${ingredients.map((i) => `${i.amt}${i.unit} of ${i.name}`).join(", ")}. What quantity of ${ingredients[askIdx].name} is needed for ${newServings} people?`,
@@ -4453,7 +4491,7 @@ SUBTOPIC_BANK["transform-reflect-shape"] = {
       return { x: p.y, y: p.x };
     };
     const newPts = pts.map(reflect);
-    const askIdx = seededInt(rng, 0, 2);
+    const askIdx = Math.floor(rng() * 3); // same vertex asked in all three versions
     return {
       prompt: `Triangle ABC is shown on the grid. The triangle is reflected in ${line}. Write down the coordinates of the image of point ${labels[askIdx]}.`,
       render: <ShapeGridSVG shapes={[{ points: labelledPts }]} />,
@@ -5418,7 +5456,7 @@ const Y9_SET1_WEEKS = {
   "HT1 · Week 2 (W/B 14/09/26) — Fractions, Ratio and Proportion (W1)": ["frac-add-different-denom", "ratio-simplify", "frac-subtract-different-denom", "ratio-one-to-n", "frac-multiply-two", "frac-divide-fraction-by-fraction"],
   "HT1 · Week 3 (W/B 21/09/26) — Ratio and Proportion (W2)": ["ratio-one-to-n", "ratio-share-amount", "ratio-quantity-one-part-given", "ratio-quantity-difference-given", "ratio-combine-two", "direct-proportion"],
   "HT1 · Week 4 (W/B 28/09/26) — Ratio and Proportion (W3)": ["currency-convert", "multiplicative-recipe-scaling", "inverse-proportion", "multiplicative-best-value", "ratio-to-fraction"],
-  "HT1 · Week 5 (W/B 05/10/26) — Percentages (W1)": ["percent-of-amount", "percent-one-of-another", "percent-increase-decrease", "percent-increase-noncalc", "percent-decrease-noncalc", "percent-change-find"],
+  "HT1 · Week 5 (W/B 05/10/26) — Percentages (W1)": ["percent-of-amount", "percent-one-of-another", "percent-change-noncalc", "percent-increase-noncalc", "percent-decrease-noncalc", "percent-change-find"],
   "HT1 · Week 6 (W/B 12/10/26) — Percentages (W2)": ["percent-multiplier", "percent-reverse", "percent-reverse-noncalc", "percent-simple-interest", "percent-compound-increase"],
   "HT1 · Week 7 (W/B 19/10/26) — Expand, Factorise and Simplify (W1)": ["collect-like-terms-multi", "multiply-algebraic-terms", "eb-single-pos", "eb-single-neg", "eb-single-term-outside", "eb-double-pos"],
   "HT2 · Week 1 (W/B 09/11/26) — Expand, Factorise and Simplify (W2), Equations and Sequences (W1)": ["fac-common-algebraic", "solve-one-step-equation", "fac-quadratic", "solve-two-step-equation", "fac-dots", "fac-quadratic-agt1"],
@@ -8267,10 +8305,10 @@ const Y7_FDP_POOL = [[1, 2], [1, 4], [3, 4], [1, 5], [2, 5], [3, 5], [4, 5], [1,
 SUBTOPIC_BANK["fdp-convert-fraction-decimal-percentage"] = {
   topic: "Fractions, Decimals & Percentages", title: "Convert between fractions, decimals and percentages", marks: 2,
   build(rng) {
-    const [n, d] = pick(rng, Y7_FDP_POOL);
+    const mode = pick(rng, ["fraction", "decimal", "percentage"]); // same direction in all three versions
+    const [n, d] = pickN(rng, Y7_FDP_POOL);
     const dec = n / d;
     const pct = Math.round(dec * 1e6) / 1e4;
-    const mode = pick(rng, ["fraction", "decimal", "percentage"]);
     if (mode === "fraction") {
       return {
         prompt: <>Write <Frac n={n} d={d} /> as a decimal and as a percentage.</>,
@@ -8498,11 +8536,11 @@ SUBTOPIC_BANK["time-units-convert"] = {
   topic: "Time", title: "Convert between units of time", marks: 1,
   build(rng) {
     const kind = pick(rng, ["h2m", "m2hm", "hm2m", "s2ms", "m2h"]);
-    if (kind === "h2m") { const h = pick(rng, [1.5, 2.5, 3.5, 0.5, 2.25, 1.75, 4.5]); return { prompt: `Convert ${h} hours to minutes.`, answer: `${h * 60} minutes` }; }
-    if (kind === "m2hm") { const m = pick(rng, [75, 95, 130, 145, 200, 250, 85]); return { prompt: `Write ${m} minutes in hours and minutes.`, answer: y7hm(m / 60) }; }
-    if (kind === "hm2m") { const h = seededInt(rng, 1, 4), m = pick(rng, [10, 15, 20, 25, 40, 45]); return { prompt: `Convert ${h} hour${h === 1 ? "" : "s"} ${m} minutes to minutes.`, answer: `${h * 60 + m} minutes` }; }
-    if (kind === "s2ms") { const s = pick(rng, [90, 150, 210, 270, 330, 400]); return { prompt: `Write ${s} seconds in minutes and seconds.`, answer: `${Math.floor(s / 60)} minutes ${s % 60} seconds` }; }
-    const m = pick(rng, [15, 30, 45, 20, 40, 12]);
+    if (kind === "h2m") { const h = pickN(rng, [1.5, 2.5, 3.5, 0.5, 2.25, 1.75, 4.5]); return { prompt: `Convert ${h} hours to minutes.`, answer: `${h * 60} minutes` }; }
+    if (kind === "m2hm") { const m = pickN(rng, [75, 95, 130, 145, 200, 250, 85]); return { prompt: `Write ${m} minutes in hours and minutes.`, answer: y7hm(m / 60) }; }
+    if (kind === "hm2m") { const h = seededInt(rng, 1, 4), m = pickN(rng, [10, 15, 20, 25, 40, 45]); return { prompt: `Convert ${h} hour${h === 1 ? "" : "s"} ${m} minutes to minutes.`, answer: `${h * 60 + m} minutes` }; }
+    if (kind === "s2ms") { const s = pickN(rng, [90, 150, 210, 270, 330, 400]); return { prompt: `Write ${s} seconds in minutes and seconds.`, answer: `${Math.floor(s / 60)} minutes ${s % 60} seconds` }; }
+    const m = pickN(rng, [15, 30, 45, 20, 40, 12]);
     return { prompt: `Write ${m} minutes as a fraction of an hour in its simplest form.`, answer: `${m}/60 = ${m / gcd(m, 60)}/${60 / gcd(m, 60)} of an hour` };
   },
 };
@@ -8522,8 +8560,8 @@ SUBTOPIC_BANK["speed-calc"] = {
 SUBTOPIC_BANK["distance-calc"] = {
   topic: "Speed, Distance & Time", title: "Calculate a distance", marks: 2,
   build(rng) {
-    const s = pick(rng, [20, 24, 32, 40, 48, 60, 64, 72, 80]);
-    const t = pick(rng, [0.5, 1.5, 2, 2.5, 3, 0.75, 1.25, 4]);
+    const s = pickN(rng, [20, 24, 32, 40, 48, 60, 64, 72, 80]);
+    const t = pickN(rng, [0.5, 1.5, 2, 2.5, 3, 0.75, 1.25, 4]);
     return {
       prompt: `A train travels at an average speed of ${s} km/h for ${y7hm(t)}. How far does it travel?`,
       answer: `distance = speed × time = ${s} × ${y7num(t)} = ${y7num(s * t)} km`,
@@ -9075,8 +9113,8 @@ SUBTOPIC_BANK["currency-convert"] = {
 SUBTOPIC_BANK["scale-map-distance"] = {
   topic: "Scale", title: "Use a map scale", marks: 2,
   build(rng) {
-    const scale = pick(rng, [20000, 25000, 50000, 100000]);
-    const cm = pick(rng, [2, 2.5, 3, 4, 4.5, 5, 6, 7.5, 8]);
+    const scale = pickN(rng, [20000, 25000, 50000, 100000]);
+    const cm = pickN(rng, [2, 2.5, 3, 4, 4.5, 5, 6, 7.5, 8]);
     const km = (cm * scale) / 100000;
     if (chance(rng, 0.6)) {
       return {
@@ -9187,8 +9225,12 @@ SUBTOPIC_BANK["line-equation-axis-parallel"] = {
   },
 };
 function y8LineParams(rng) {
-  let m, c;
-  do { m = pick(rng, [-3, -2, -1, 1, 2, 3]); c = seededInt(rng, -3, 3); } while (Math.abs(m * 2 + c) > 6 || Math.abs(-2 * m + c) > 6);
+  // The gradient is structure (pick: the same in all three versions), the intercept is the number that
+  // changes. Gradients are limited to +-1 and +-2 so there are always several intercepts that keep the
+  // whole line on the grid, and the versions can differ.
+  const m = pick(rng, [-2, -1, 1, 2]);
+  let c;
+  do { c = seededInt(rng, -4, 4); } while (Math.abs(m * 2 + c) > 6 || Math.abs(-2 * m + c) > 6);
   return { m, c };
 }
 SUBTOPIC_BANK["line-gradient-intercept-read"] = {
@@ -9884,10 +9926,10 @@ SUBTOPIC_BANK["circle-facts-circumference-area"] = {
 SUBTOPIC_BANK["circle-arc-sector"] = {
   topic: "Circle Facts", title: "Arc length and sector area", marks: 3,
   build(rng) {
+    const area = chance(rng, 0.5); // arc or area: shared by all three versions
     for (let tries = 0; tries < 200; tries++) {
-      const r = pick(rng, [6, 8, 9, 10, 12, 15]);
-      const angle = pick(rng, [30, 45, 60, 90, 120, 180, 270, 72, 40]);
-      const area = chance(rng, 0.5);
+      const r = pickN(rng, [6, 8, 9, 10, 12, 15]);
+      const angle = pickN(rng, [30, 45, 60, 90, 120, 180, 270, 72, 40]);
       const k = area ? (angle * r * r) / 360 : (angle * 2 * r) / 360;
       if ((k * 4) % 1 !== 0) continue;
       return {
@@ -10643,7 +10685,8 @@ SUBTOPIC_BANK["trig-exact-values"] = {
       { expr: "sin(90°)", deg: 90, val: "1" },
       { expr: "cos(90°)", deg: 90, val: "0" },
     ];
-    const item = pick(rng, table);
+    const fn = pick(rng, ["sin", "cos", "tan"]); // same function in all three versions, the angle changes
+    const item = pickN(rng, table.filter((t) => t.expr.startsWith(fn)));
     return { prompt: `Write down the exact value of ${item.expr}. Use the diagram to help.`, render: <ExactTrigSVG angle={item.deg} />, accurateDiagram: true, answer: item.val };
   },
 };
@@ -11049,10 +11092,10 @@ SUBTOPIC_BANK["multiplicative-recipe-scaling"] = {
       [{ name: "rice", unit: "g", amt: 250 }, { name: "stock", unit: "ml", amt: 500 }, { name: "peas", unit: "g", amt: 80 }],
       [{ name: "pasta", unit: "g", amt: 300 }, { name: "tomatoes", unit: "g", amt: 400 }, { name: "cheese", unit: "g", amt: 60 }],
     ]);
-    const baseServings = pick(rng, [4, 6, 8]);
-    const multiplier = pick(rng, [1.5, 2, 2.5, 3]);
+    const baseServings = pickN(rng, [4, 6, 8]);
+    const multiplier = pickN(rng, [1.5, 2, 2.5, 3]);
     const newServings = Math.round(baseServings * multiplier);
-    const askIdx = seededInt(rng, 0, ingredients.length - 1);
+    const askIdx = Math.floor(rng() * ingredients.length); // which ingredient is asked about: shared
     const scaledAmt = ingredients[askIdx].amt * multiplier;
     const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
     return {
@@ -11241,10 +11284,10 @@ SUBTOPIC_BANK["proportion-direct-word"] = {
   build(rng) {
     const family = pick(rng, ["cost", "wages", "coverage"]);
     if (family === "cost") {
-      const item = pick(rng, ["notebooks", "pens", "bottles of water", "sandwiches", "tickets"]);
-      const price = pick(rng, [0.4, 0.5, 0.6, 0.75, 0.8, 1.2, 1.5, 2.5, 3.5]);
-      const n1 = pick(rng, [3, 4, 5, 6, 8]);
-      let n2 = pick(rng, [7, 9, 10, 12, 15]);
+      const item = pickN(rng, ["notebooks", "pens", "bottles of water", "sandwiches", "tickets"]);
+      const price = pickN(rng, [0.4, 0.5, 0.6, 0.75, 0.8, 1.2, 1.5, 2.5, 3.5]);
+      const n1 = pickN(rng, [3, 4, 5, 6, 8]);
+      let n2 = pickN(rng, [7, 9, 10, 12, 15]);
       if (n2 === n1) n2 += 1;
       return {
         prompt: `${n1} ${item} cost ${moneyGBP(n1 * price)}. Work out the cost of ${n2} ${item}.`,
@@ -11252,18 +11295,18 @@ SUBTOPIC_BANK["proportion-direct-word"] = {
       };
     }
     if (family === "wages") {
-      const name = pick(rng, ["Priya", "Tom", "Aisha", "Callum"]);
-      const rate = pick(rng, [8, 9, 10, 12, 15]);
-      const h1 = pick(rng, [3, 4, 5, 6]);
-      const h2 = pick(rng, [7, 8, 9, 10]);
+      const name = pickN(rng, ["Priya", "Tom", "Aisha", "Callum"]);
+      const rate = pickN(rng, [8, 9, 10, 12, 15]);
+      const h1 = pickN(rng, [3, 4, 5, 6]);
+      const h2 = pickN(rng, [7, 8, 9, 10]);
       return {
         prompt: `${name} is paid ${moneyGBP(h1 * rate)} for ${h1} hours of work. How much is ${name} paid for ${h2} hours at the same rate?`,
         answer: `1 hour → ${moneyGBP(h1 * rate)} ÷ ${h1} = ${moneyGBP(rate)}; ${h2} hours → ${h2} × ${moneyGBP(rate)} = ${moneyGBP(h2 * rate)}`,
       };
     }
-    const perTin = pick(rng, [4, 6, 8, 9, 12]);
-    const t1 = pick(rng, [2, 3, 4, 5]);
-    const t2 = pick(rng, [6, 7, 8, 9]);
+    const perTin = pickN(rng, [4, 6, 8, 9, 12]);
+    const t1 = pickN(rng, [2, 3, 4, 5]);
+    const t2 = pickN(rng, [6, 7, 8, 9]);
     return {
       prompt: `${t1} tins of paint cover ${t1 * perTin} m² of wall. How many square metres will ${t2} tins cover?`,
       answer: `1 tin → ${t1 * perTin} ÷ ${t1} = ${perTin} m²; ${t2} tins → ${t2} × ${perTin} = ${t2 * perTin} m²`,
@@ -11489,7 +11532,7 @@ SUBTOPIC_BANK["changing-subject-two-step"] = {
     if (form === "b-ax") return { prompt: `Make x the subject of the formula y = ${b} − ${a}x`, answer: <>x = <Frac n={`${b} − y`} d={a} /></> };
     if (form === "x/a+b") return { prompt: <>Make x the subject of the formula y = <Frac n="x" d={a} /> + {b}</>, answer: `x = ${a}(y − ${b})` };
     if (form === "v=u+at") return { prompt: `Make t the subject of the formula v = u + ${a}t`, answer: <>t = <Frac n="v − u" d={a} /></> };
-    return { prompt: `Make l the subject of the formula P = 2l + 2w`, answer: <>l = <Frac n="P − 2w" d={2} /></> };
+    return { prompt: `Make l the subject of the formula P = ${a}l + ${b}w`, answer: <>l = <Frac n={`P − ${b}w`} d={a} /></> };
   },
 };
 
@@ -12678,6 +12721,31 @@ const FULL_SPEC = {
     "Similarity": ["Congruence", "Similarity"],
   },
 };
+
+/* --- Percentages: calculator / non-calculator split ---------------------------------------------
+   Every "*-noncalc" question says "You must not use a calculator." and uses times-table friendly
+   numbers. Every other Percentages question is a calculator question: its prompt ends with
+   "You may use a calculator." and its title says so. The two older mental-maths ids are kept (old quiz
+   codes and schemes use them) but now simply produce the matching non-calculator question. */
+SUBTOPIC_BANK["percent-of-amount-mental"] = { ...SUBTOPIC_BANK["percent-of-amount-noncalc"], title: "Find a percentage of an amount (non-calculator)" };
+SUBTOPIC_BANK["percent-increase-decrease-easy"] = {
+  ...SUBTOPIC_BANK["percent-increase-noncalc"],
+  title: "Increase or decrease an amount by a percentage (non-calculator)",
+  build(rng) { return (chance(rng, 0.5) ? SUBTOPIC_BANK["percent-increase-noncalc"] : SUBTOPIC_BANK["percent-decrease-noncalc"]).build(rng); },
+};
+Object.keys(SUBTOPIC_BANK).forEach((id) => {
+  const e = SUBTOPIC_BANK[id];
+  if (e.topic !== "Percentages" || /noncalc$/.test(id) || id === "percent-of-amount-mental" || id === "percent-increase-decrease-easy") return;
+  const build = e.build;
+  SUBTOPIC_BANK[id] = {
+    ...e,
+    title: /calculator/i.test(e.title) ? e.title : `${e.title} (calculator)`,
+    build(...a) {
+      const q = build.apply(e, a);
+      return { ...q, prompt: <>{q.prompt} You may use a calculator.</> };
+    },
+  };
+});
 
 const SUBTOPIC_TO_SPEC = {
   "histogram-freq-density": "Statistics & Probability → Representing Data → Histograms and Frequency Polygons",
@@ -14276,6 +14344,7 @@ function QuizEngine() {
   const toggleFold = (k) => setFolds((f) => ({ ...f, [k]: !f[k] }));
   const [libShowAll, setLibShowAll] = useState(true); // saved quizzes start on every class; the button narrows to the chosen class
   const [saveOpen, setSaveOpen] = useState(false);
+  const [saveFrom, setSaveFrom] = useState("strip"); // which Save form is open: the strip at the top or the card under Print quiz
   const [libActiveId, setLibActiveId] = useState(null);
   const [libClasses, setLibClasses] = useState(true);
   const [libTeacherCol, setLibTeacherCol] = useState(true);
@@ -14549,19 +14618,35 @@ function QuizEngine() {
     effectiveIds.forEach((id, i) => {
       const seedOf = (v) => (seedFor(idsKey, v, salt) + i * 104729 + (questionNonces[`${v}-${i}`] || 0) * 999983) >>> 0;
       const structBase = (seedOf("V1") ^ 0x9e3779b9) >>> 0;
-      const sigs = [];
+      const sigs = [], ansSigs = [];
+      const okPct = (q) => !(SUBTOPIC_BANK[id].topic === "Percentages" && percentClash(q));
       vids.forEach((v) => {
-        let q = null, sig = "";
-        // First re-roll just the numbers (nb); only if that cannot help, nudge the structure (sb).
-        search: for (let sb = 0; sb < 12; sb++) {
-          for (let nb = 0; nb < 6; nb++) {
-            const rng = mulberry32((seedOf(v) + nb * 31337) >>> 0);
-            rng.s = mulberry32((structBase + sb * 7919) >>> 0);
-            q = { ...SUBTOPIC_BANK[id].build(rng), marks: SUBTOPIC_BANK[id].marks, sid: id };
-            sig = questionSig(q);
-            if (!sigs.includes(sig) && !(SUBTOPIC_BANK[id].topic === "Percentages" && percentClash(q))) break search;
+        let q = null, sig = "", asig = "";
+        const make = (sb, nb) => {
+          const rng = mulberry32((structBase + sb * 7919) >>> 0);
+          rng.n = mulberry32((seedOf(v) + nb * 31337) >>> 0);
+          q = { ...SUBTOPIC_BANK[id].build(rng), marks: SUBTOPIC_BANK[id].marks, sid: id };
+          sig = questionSig(q);
+          asig = answerKey(q);
+        };
+        // Tier 1: keep the shared structure and re-roll only the numbers until the question AND its
+        // answer differ from the earlier versions.
+        let found = false;
+        for (let nb = 0; nb < 12 && !found; nb++) {
+          make(0, nb);
+          found = !sigs.includes(sig) && !ansSigs.includes(asig) && okPct(q);
+        }
+        // Tier 2 (answer space too small): first re-roll just the numbers (nb), only then nudge the
+        // structure (sb), accepting any question that is not a repeat.
+        if (!found) {
+          search: for (let sb = 0; sb < 12; sb++) {
+            for (let nb = 0; nb < 6; nb++) {
+              make(sb, nb);
+              if (!sigs.includes(sig) && okPct(q)) break search;
+            }
           }
         }
+        ansSigs.push(asig);
         sigs.push(sig);
         built[v].push(q);
       });
@@ -15429,6 +15514,17 @@ function QuizEngine() {
     libTeacherCodes().then(setTeacherCodes).catch(() => setTeacherCodes(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const renderSaveForm = () => (
+    <form onSubmit={(e) => { e.preventDefault(); libDoSave(); }} className="qe-row" style={{ marginTop: 10 }}>
+      <input className="qe-field qe-inline" value={libName} onChange={(e) => { setLibName(e.target.value); setLibMsg({ tone: "ok", text: "" }); }} placeholder="Name this quiz, e.g. Indices starter" aria-label="Quiz name" maxLength={120} autoFocus />
+      {!teacherMode && (
+        <input className="qe-field qe-inline" value={libAuthor} onChange={(e) => setLibAuthor(e.target.value)} placeholder="Your name" aria-label="Your name" maxLength={60} />
+      )}
+      <button type="submit" disabled={libBusy || !currentCode} className={btnCls({ sm: true, primary: true })}>{classCode && libClasses ? `Save to ${classLabel(classCode)}` : "Save"}</button>
+      <button type="button" className={btnCls({ sm: true })} onClick={() => setSaveOpen(false)}>Cancel</button>
+      {teacher && <span className="qe-note">Saved in the name of {teacher.name}</span>}
+    </form>
+  );
   const showGate = libOn && !libSignedIn && !gateBypass;
   const mineOn = libMine && !!teacher && libTeacherCol;
   const stripShowAll = libShowAll || !classCode || !libClasses;
@@ -15663,7 +15759,7 @@ function QuizEngine() {
                   <button type="button" className={btnCls({ sm: true, active: libShowAll })} aria-pressed={libShowAll} onClick={() => setLibShowAll((a) => !a)} title={libShowAll ? `Show only ${classLabel(classCode)}` : "Show every class"}>All classes</button>
                 )}
                 {(!teacherMode || teacher) && (
-                  <button type="button" className={btnCls({ sm: true, primary: true })} onClick={() => setSaveOpen((o) => !o)} disabled={!currentCode}>Save this quiz</button>
+                  <button type="button" className={btnCls({ sm: true, primary: true })} onClick={() => { setSaveFrom("strip"); setSaveOpen((o) => (saveFrom === "strip" ? !o : true)); }} disabled={!currentCode}>Save this quiz</button>
                 )}
                 <button type="button" className={btnCls({ sm: true })} onClick={libRefresh} disabled={libBusy}>Refresh</button>
                 <button type="button" className={btnCls({ sm: true })} onClick={libDoSignOut} title="Do this on a shared computer when you've finished">Sign out</button>
@@ -15682,17 +15778,7 @@ function QuizEngine() {
               {teacherErr && <span className="qe-danger-text" style={{ fontSize: ".78rem" }}>{teacherErr}</span>}
             </form>
           )}
-          {libSignedIn && saveOpen && (!teacherMode || teacher) && (
-            <form onSubmit={(e) => { e.preventDefault(); libDoSave(); }} className="qe-row" style={{ marginTop: 10 }}>
-              <input className="qe-field qe-inline" value={libName} onChange={(e) => { setLibName(e.target.value); setLibMsg({ tone: "ok", text: "" }); }} placeholder="Name this quiz, e.g. Indices starter" aria-label="Quiz name" maxLength={120} autoFocus />
-              {!teacherMode && (
-                <input className="qe-field qe-inline" value={libAuthor} onChange={(e) => setLibAuthor(e.target.value)} placeholder="Your name" aria-label="Your name" maxLength={60} />
-              )}
-              <button type="submit" disabled={libBusy || !currentCode} className={btnCls({ sm: true, primary: true })}>{classCode && libClasses ? `Save to ${classLabel(classCode)}` : "Save"}</button>
-              <button type="button" className={btnCls({ sm: true })} onClick={() => setSaveOpen(false)}>Cancel</button>
-              {teacher && <span className="qe-note">Saved in the name of {teacher.name}</span>}
-            </form>
-          )}
+          {libSignedIn && saveOpen && saveFrom === "strip" && (!teacherMode || teacher) && renderSaveForm()}
           {libSignedIn && !libClasses && (
             <div className="qe-note" style={{ marginTop: 8 }}>Quizzes can't be filed by class yet: the library needs its one-off update (section 7 of supabase_setup.sql). Everything else still works.</div>
           )}
@@ -15837,6 +15923,28 @@ function QuizEngine() {
                 </button>
                 <button onClick={() => copyText(currentLink, "Link copied")} className={btnCls()} title="Copy a link that opens this exact quiz">🔗 Copy link</button>
               </div>
+              {libOn && (
+                <>
+                  <button
+                    type="button"
+                    className={btnCls({ block: true, active: saveOpen && saveFrom === "card" })}
+                    style={{ marginTop: 8 }}
+                    disabled={libSignedIn && (printBlocked || !currentCode || (teacherMode && !teacher))}
+                    onClick={() => {
+                      if (!libSignedIn) { setGateBypass(false); return; }
+                      setSaveFrom("card");
+                      setSaveOpen((o) => (saveFrom === "card" ? !o : true));
+                    }}
+                    title={!libSignedIn ? "Sign in to save this quiz to the website" : teacherMode && !teacher ? "Enter your teacher code at the top of the page first" : "Save this quiz to the shared library on the website so you can open it again later"}
+                  >
+                    ☁ {libSignedIn ? "Save quiz to website" : "Sign in to save to website"}
+                  </button>
+                  {libSignedIn && saveOpen && saveFrom === "card" && (!teacherMode || teacher) && <div style={{ marginTop: 8 }}>{renderSaveForm()}</div>}
+                  {libSignedIn && saveFrom === "card" && libMsg.text && (
+                    <div className={libMsg.tone === "ok" ? "qe-ok-text" : "qe-danger-text"} style={{ fontSize: ".78rem", marginTop: 6 }} role="status">{libMsg.text}</div>
+                  )}
+                </>
+              )}
               {copyFlash && <div className="qe-ok-text" style={{ fontSize: ".78rem", marginTop: 6 }}>{copyFlash}</div>}
               {printBlocked && <div className="qe-note" style={{ marginTop: 6 }}>{printBlockedTip}</div>}
             </section>
@@ -16449,6 +16557,14 @@ const SPEED_CHECKS = [
 ];
 
 ReactDOM.createRoot(document.getElementById("root")).render(<QuizEngine />);
+
+
+
+
+
+
+
+
 
 
 
