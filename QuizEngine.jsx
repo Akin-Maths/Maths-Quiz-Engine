@@ -14343,6 +14343,12 @@ function weekIsThisWeek(k, now = new Date()) {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   return d <= today && today < new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7);
 }
+// Phone-width label for the week selector: a native <select> cannot wrap, so a long topic name was cut off
+// ("W/B 07/12: Proportion & App"). The full topic is shown in the line under the selector.
+function weekNarrow(k) {
+  const m = /^(.*?Week \d+)\s*\(W\/B (\d\d\/\d\d)\/\d\d\)/.exec(k);
+  return m ? `W/B ${m[2]} · ${m[1].replace(/ · Week /, " wk ")}` : weekShort(k);
+}
 function weekShort(k) {
   const m = /\(W\/B (\d\d\/\d\d)\/\d\d\)\s*—\s*(.*)$/.exec(k);
   return m ? `W/B ${m[1]}: ${m[2]}` : k.replace(" — ", ": ");
@@ -14410,6 +14416,15 @@ export default function QuizEngine() {
   const [classCode, setClassCode] = useState(startPlan.cls);
   const [schemeKey, setSchemeKey] = useState(startPlan.sch);
   const [weekKey, setWeekKey] = useState(startPlan.wk);
+  // True on a phone-width screen (re-evaluated when the window is resized or rotated).
+  const [narrowUI, setNarrowUI] = useState(() => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(max-width: 520px)").matches);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return undefined;
+    const mq = window.matchMedia("(max-width: 520px)");
+    const on = () => setNarrowUI(mq.matches);
+    if (mq.addEventListener) mq.addEventListener("change", on); else mq.addListener(on);
+    return () => { if (mq.removeEventListener) mq.removeEventListener("change", on); else mq.removeListener(on); };
+  }, []);
   const [selected, setSelected] = useState(initialDecoded?.ids ?? SCHEMES[startPlan.sch][startPlan.wk]);
   // Sparx topic code shown top-right of each question: auto (KS3 codes for Years 7-8, GCSE codes otherwise), gcse, ks3 or off.
   const [sparxMode, setSparxMode] = useState(() => {
@@ -15442,7 +15457,7 @@ export default function QuizEngine() {
           <span
             {...handleProps}
             className="no-print"
-            aria-label="Drag handle" title={locked ? "Unlock the quiz first to reorder questions" : "Drag to reorder this question (or use the arrow buttons)"}
+            role="img" aria-label="Drag handle" title={locked ? "Unlock the quiz first to reorder questions" : "Drag to reorder this question (or use the arrow buttons)"}
             style={{ ...handleProps.style, cursor: locked ? "not-allowed" : "grab", color: "var(--paper-muted)", fontSize: 13, lineHeight: "16px", padding: "0 2px", userSelect: "none", alignSelf: "flex-start", opacity: locked ? 0.4 : 1 }}
           >
             ⠿
@@ -15450,7 +15465,7 @@ export default function QuizEngine() {
           <strong>{number}.</strong>
           <div style={{ flex: 1 }}>{mathify(q.prompt)}</div>
           {sparxCodeFor(q.sid) && (
-            <span className="qe-sparx" title="Sparx Maths topic code" style={{ alignSelf: "flex-start", fontSize: 9, lineHeight: "14px", color: "var(--paper-muted)", border: "1px solid var(--paper-line)", borderRadius: 3, padding: "0 4px", whiteSpace: "nowrap" }}>{sparxCodeFor(q.sid)}</span>
+            <span className="qe-sparx" title="Sparx Maths topic code" style={{ alignSelf: "flex-start", fontSize: 10.5, lineHeight: "14px", color: "var(--paper-muted)", border: "1px solid var(--paper-line)", borderRadius: 3, padding: "0 4px", whiteSpace: "nowrap" }}>{sparxCodeFor(q.sid)}</span>
           )}
           {(onMoveUp || onMoveDown) && (
             <>
@@ -15505,7 +15520,7 @@ export default function QuizEngine() {
         {q.render && (
           <DiagramBox>
             {q.render}
-            {!q.accurateDiagram && <div style={{ fontSize: 8.5, fontStyle: "italic", color: "var(--paper-muted)", marginTop: 2 }}>Diagram NOT accurately drawn</div>}
+            {!q.accurateDiagram && <div style={{ fontSize: 10.5, fontStyle: "italic", color: "var(--paper-muted)", marginTop: 2 }}>Diagram NOT accurately drawn</div>}
           </DiagramBox>
         )}
 
@@ -15559,7 +15574,7 @@ export default function QuizEngine() {
             {(locked || activeShort) && (
               activeShort
                 ? <div style={{ marginLeft: "auto", fontFamily: "monospace", fontSize: 14, fontWeight: 700, letterSpacing: ".1em", color: "var(--paper-ink)" }}>Code: {activeShort}</div>
-                : <div style={{ marginLeft: "auto", fontFamily: "monospace", fontSize: 11, color: "var(--paper-muted)", wordBreak: "break-all", maxWidth: "100%" }}>Code: {currentCode || "none"}</div>
+                : <div style={{ marginLeft: "auto", fontFamily: "monospace", fontSize: 12, color: "var(--paper-muted)", wordBreak: "break-all", maxWidth: "100%" }}>Code: {currentCode || "none"}</div>
             )}
           </div>
         )}
@@ -15741,7 +15756,7 @@ export default function QuizEngine() {
         <div className="quiz-page qe-paper sheet">
           <div style={{ borderBottom: "2px solid var(--paper-rule)", paddingBottom: 10, marginBottom: 16, flexShrink: 0 }}>
             <div style={{ fontSize: 17, fontWeight: 800, fontFamily: "var(--display)" }}>{speedCheckInfo.title}</div>
-            <div style={{ fontSize: 11, color: "var(--paper-muted)", marginTop: 4, lineHeight: 1.4 }}>
+            <div style={{ fontSize: 12, color: "var(--paper-muted)", marginTop: 4, lineHeight: 1.4 }}>
               {speedCheckInfo.description}
             </div>
             <div style={{ display: "flex", gap: 24, fontSize: 12, marginTop: 10 }}>
@@ -15831,7 +15846,7 @@ export default function QuizEngine() {
                 <span
                   {...handleProps}
                   className="no-print"
-                  aria-label="Drag handle" title={locked ? "Unlock the quiz first to reorder questions" : "Drag to reorder this question (or use the arrow buttons)"}
+                  role="img" aria-label="Drag handle" title={locked ? "Unlock the quiz first to reorder questions" : "Drag to reorder this question (or use the arrow buttons)"}
                   style={{ ...handleProps.style, cursor: locked ? "not-allowed" : "grab", color: "var(--muted)", fontSize: 16, userSelect: "none", opacity: locked ? 0.4 : 1 }}
                 >
                   ⠿
@@ -15986,7 +16001,7 @@ export default function QuizEngine() {
               <div className="qe-weekrow">
                 <button type="button" className={btnCls()} onClick={() => stepWeek(-1)} disabled={locked || weekIdx <= 0} aria-label="Previous week" title="Previous week">◀</button>
                 <select id="qe-week" className="qe-field" value={weekKey} onChange={(e) => applyWeek(schemeKey, e.target.value)} disabled={locked}>
-                  {weekKeys.map((k) => <option key={k} value={k}>{weekShort(k)}</option>)}
+                  {weekKeys.map((k) => <option key={k} value={k}>{narrowUI ? weekNarrow(k) : weekShort(k)}</option>)}
                 </select>
                 <button type="button" className={btnCls()} onClick={() => stepWeek(1)} disabled={locked || weekIdx >= weekKeys.length - 1} aria-label="Next week" title="Next week">▶</button>
               </div>
@@ -16175,7 +16190,7 @@ export default function QuizEngine() {
                                                       disabled={locked || topicCount <= 1}
                                                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); setTopicCount(id, topicCount - 1); }}
                                                       title="One fewer of this question"
-                                                      aria-label="One fewer"
+                                                      aria-label={`One fewer ${SUBTOPIC_BANK[id].title}`}
                                                     >
                                                       −
                                                     </button>
@@ -16186,7 +16201,7 @@ export default function QuizEngine() {
                                                       disabled={locked || (lengthMode === "weekly" && selected.length >= quizLength)}
                                                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); setTopicCount(id, topicCount + 1); }}
                                                       title={lengthMode === "weekly" && selected.length >= quizLength ? `Weekly Quiz is capped at ${quizLength} questions` : "One more of this question"}
-                                                      aria-label="One more"
+                                                      aria-label={`One more ${SUBTOPIC_BANK[id].title}`}
                                                     >
                                                       +
                                                     </button>
@@ -16304,7 +16319,7 @@ export default function QuizEngine() {
               </div>
               <div className="qe-row" style={{ marginTop: 8 }}>
                 <button onClick={() => copyText(currentLink, "Link copied")} className={btnCls({ sm: true })}>Copy shareable link</button>
-                {copyFlash && <span className="qe-ok-text" style={{ fontSize: ".78rem" }}>{copyFlash}</span>}
+                {copyFlash && <span className="qe-ok-text" style={{ fontSize: ".84rem" }}>{copyFlash}</span>}
               </div>
               <div className="qe-row" style={{ marginTop: 12, flexWrap: "nowrap" }}>
                 <input
@@ -16439,8 +16454,8 @@ html,body{background:var(--bg)}
 .qe-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
 .qe-card-head{margin-bottom:8px}
 .qe-card h3{font:700 1rem/1.3 var(--display)}
-.qe-note{color:var(--muted);font-size:.8rem;line-height:1.4}
-.qe-label{display:block;font-size:.78rem;font-weight:700;color:var(--muted);margin:12px 0 5px}
+.qe-note{color:var(--muted);font-size:.84rem;line-height:1.4}
+.qe-label{display:block;font-size:.82rem;font-weight:700;color:var(--muted);margin:12px 0 5px}
 .qe-card-head + .qe-label,.qe-card .qe-label:first-child{margin-top:0}
 .qe-canvas{min-width:0;overflow-x:auto;padding:2px 2px 8px}
 .qe-app .qe-btn.qe-narrow-only{display:none}
@@ -16457,7 +16472,7 @@ html,body{background:var(--bg)}
 .qe-btn.tone-warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
 .qe-btn.tone-warn.is-active{background:var(--warn);border-color:var(--warn);color:var(--panel)}
 .qe-btn.block{display:block;width:100%}
-.qe-btn.sm{padding:3px 9px;font-size:.75rem;border-radius:7px}
+.qe-btn.sm{padding:3px 9px;font-size:.82rem;border-radius:7px}
 .qe-seg{display:flex;gap:6px;flex-wrap:wrap}
 .qe-seg>.qe-btn{flex:1 1 auto}
 .qe-seg.tight{gap:4px}
@@ -16466,7 +16481,7 @@ html,body{background:var(--bg)}
 .qe-stack{display:grid;gap:8px}
 .qe-field{width:100%;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:7px 10px;font-size:.88rem}
 .qe-field:disabled{opacity:.55}
-.qe-field.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.78rem}
+.qe-field.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.82rem}
 .qe-field.qe-num{width:56px;padding:3px 6px;font-size:.8rem}
 .qe-lib-list{display:flex;flex-direction:column;gap:8px;margin-top:10px;max-height:340px;overflow:auto}
 .qe-lib-item{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--panel)}
@@ -16480,7 +16495,7 @@ html,body{background:var(--bg)}
 .qe-fold-head{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;color:var(--ink);padding:12px 16px;cursor:pointer;border-radius:12px}
 .qe-fold-head:hover{background:var(--panel-2)}
 .qe-fold-head strong{display:block;font:700 .95rem/1.3 var(--display)}
-.qe-fold-head small{display:block;color:var(--muted);font-size:.78rem;line-height:1.35;margin-top:1px}
+.qe-fold-head small{display:block;color:var(--muted);font-size:.82rem;line-height:1.35;margin-top:1px}
 .qe-fold-body{padding:2px 16px 16px;border-top:1px solid var(--line);padding-top:12px}
 .qe-strip{max-width:1500px;margin:0 auto 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
 .qe-strip-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
@@ -16501,7 +16516,7 @@ html,body{background:var(--bg)}
 .qe-speed-btn:hover{border-color:var(--tag);background:var(--panel)}
 .qe-speed-dot{flex:none;width:12px;height:12px;border-radius:50%;background:var(--tag)}
 .qe-speed-btn strong{display:block;font:700 .92rem/1.25 var(--display)}
-.qe-speed-btn small{display:block;color:var(--muted);font-size:.76rem;margin-top:1px}
+.qe-speed-btn small{display:block;color:var(--muted);font-size:.82rem;margin-top:1px}
 
 /* Topic picker */
 .qe-tree{max-height:380px;overflow-y:auto;margin-top:10px;padding-right:4px}
@@ -16517,7 +16532,7 @@ html,body{background:var(--bg)}
 .qe-topic input{width:16px;height:16px;accent-color:var(--accent);flex:none}
 .qe-topic.is-locked{cursor:not-allowed;opacity:.55}
 .qe-topic-name{flex:1;min-width:0}
-.qe-marks{color:var(--muted);font-size:.72rem;margin-left:4px;white-space:nowrap}
+.qe-marks{color:var(--muted);font-size:.8rem;margin-left:4px;white-space:nowrap}
 .qe-stepper{display:inline-flex;align-items:center;gap:4px;margin-left:6px}
 .qe-step{width:24px;height:24px;border:1px solid var(--line);background:var(--panel-2);color:var(--ink);border-radius:7px;font-weight:700;line-height:1;padding:0;cursor:pointer}
 .qe-step:disabled{opacity:.4;cursor:not-allowed}
