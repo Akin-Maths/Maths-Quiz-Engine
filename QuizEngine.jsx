@@ -55,6 +55,44 @@ function answerKey(q) {
   const i = t.lastIndexOf("=");
   return (i >= 0 ? t.slice(i + 1) : t).trim() + "##" + (q.answerRender ? questionSig({ answer: q.answerRender }) : "");
 }
+// Tidies the maths text of a generated question: no "1x" / "-1x" (a coefficient of 1 is not written), and no
+// "+ 0" / "- 0" tail on an algebraic expression. Adjacent text and number children are joined first so a
+// "1" and an "x" that were written as separate JSX children are caught too. Applied to every question in the
+// versions memo, so a builder that forgets coefX() is still fixed on the page.
+function tidyText(t) {
+  return t
+    .replace(/(^|[^\w.^²³/])1(?=[xyznabcdefklpqrtuvw](?![A-Za-z]))/g, "$1")
+    .replace(/([A-Za-z)²³])\s[+\u2212-]\s0(?!\d|\.\d|[A-Za-z])/g, "$1");
+}
+function tidyNode(n, d = 0) {
+  if (n == null || typeof n === "boolean" || d > 14) return n;
+  if (typeof n === "string") return tidyText(n);
+  if (typeof n === "number") return n;
+  if (Array.isArray(n)) {
+    const out = [];
+    let run = null;
+    const flush = () => { if (run !== null) { out.push(tidyText(run)); run = null; } };
+    for (const c of n) {
+      if (typeof c === "string" || typeof c === "number") run = (run === null ? "" : run) + String(c);
+      else { flush(); out.push(tidyNode(c, d + 1)); }
+    }
+    flush();
+    return out;
+  }
+  if (React.isValidElement(n)) {
+    const props = {};
+    if (n.props.n !== undefined) props.n = tidyNode(n.props.n, d + 1);
+    if (n.props.d !== undefined) props.d = tidyNode(n.props.d, d + 1);
+    const ch = n.props.children;
+    if (ch === undefined || ch === null) return Object.keys(props).length ? React.cloneElement(n, props) : n;
+    const kids = tidyNode(Array.isArray(ch) ? ch : [ch], d + 1);
+    return React.cloneElement(n, props, ...kids);
+  }
+  return n;
+}
+function tidyQuestion(q) {
+  return { ...q, prompt: tidyNode(q.prompt), answer: tidyNode(q.answer) };
+}
 function questionSig(q) {
   const f = (n, d) => {
     if (n == null || typeof n === "boolean" || d > 12) return "";
@@ -75,7 +113,9 @@ function questionSig(q) {
   };
   return f(q.prompt, 0) + "##" + f(q.render, 0) + "##" + f(q.answer, 0) + "##" + f(q.answerRender, 0);
 }
-const pm = (n, sym = "") => (n >= 0 ? `+ ${n}${sym}` : `- ${Math.abs(n)}${sym}`);
+// A coefficient of 1 is never written in front of a variable letter ("+ x", not "+ 1x").
+const VAR_SYM = /^[xyznabcdefklpqrtuvw]$/;
+const pm = (n, sym = "") => `${n >= 0 ? "+" : "-"} ${Math.abs(n) === 1 && VAR_SYM.test(sym) ? sym : `${Math.abs(n)}${sym}`}`;
 // Like pm(), but omits the term entirely when n is 0 (avoids ugly "+ 0" in
 // equations/formulae where a zero constant should just not appear at all).
 const pm0 = (n, sym = "") => (n === 0 ? "" : ` ${pm(n, sym)}`);
@@ -1207,7 +1247,7 @@ function Root({ n, x }) {
 
 const SUBTOPIC_BANK = {
   "venn-shade": {
-    topic: "Venn Diagrams", title: "Set notation — shade a region", marks: 1,
+    topic: "Venn Diagrams", title: "Set notation: shade a region", marks: 1,
     build(rng) {
       const shadeChoice = pick(rng, ["aOnly", "bOnly"]);
       return {
@@ -1233,7 +1273,7 @@ const SUBTOPIC_BANK = {
     },
   },
   "venn-prob-only": {
-    topic: "Venn Diagrams", title: "Probability — one region only", marks: 1,
+    topic: "Venn Diagrams", title: "Probability: one region only", marks: 1,
     build(rng) {
       const ctx = pick(rng, CONTEXTS);
       const total = seededInt(rng, 30, 50);
@@ -1246,7 +1286,7 @@ const SUBTOPIC_BANK = {
     },
   },
   "venn-prob-union": {
-    topic: "Venn Diagrams", title: "Probability — union", marks: 1,
+    topic: "Venn Diagrams", title: "Probability: union", marks: 1,
     build(rng) {
       const ctx = pick(rng, CONTEXTS);
       const total = seededInt(rng, 30, 50);
@@ -1370,7 +1410,7 @@ const SUBTOPIC_BANK = {
     },
   },
   "tree-replacement": {
-    topic: "Probability", title: "Tree diagram — with replacement", marks: 2,
+    topic: "Probability", title: "Tree diagram: with replacement", marks: 2,
     build(rng) {
       const total = seededInt(rng, 6, 10);
       const r = seededInt(rng, 2, total - 2);
@@ -1382,7 +1422,7 @@ const SUBTOPIC_BANK = {
     },
   },
   "tree-no-replacement": {
-    topic: "Probability", title: "Tree diagram — without replacement", marks: 2,
+    topic: "Probability", title: "Tree diagram: without replacement", marks: 2,
     build(rng) {
       const total = seededInt(rng, 6, 10);
       const red = seededInt(rng, 2, total - 2);
@@ -2113,7 +2153,9 @@ SUBTOPIC_BANK["inverse-functions-nonlinear"] = {
 SUBTOPIC_BANK["changing-subject-expand"] = {
   topic: "Changing the Subject", title: "Change the subject (expand first)", marks: 2,
   build(rng) {
-    const a = seededInt(rng, 2, 6), b = seededInt(rng, -9, 9);
+    const a = seededInt(rng, 2, 6);
+    let b;
+    do { b = seededInt(rng, -9, 9); } while (b === 0);
     return { prompt: `Make x the subject of the formula y = ${a}(x ${pm(b)})`, answer: <>x = <Frac n="y" d={a} /> {pm(-b)}</> };
   },
 };
@@ -2399,7 +2441,7 @@ SUBTOPIC_BANK["estimation-calculation"] = {
       prompt: `Estimate the value of ${a} × ${b}.`,
       answer: lo === hi
         ? `${aCandidates[0]} × ${bCandidates[0]} = ${lo} (rounding each number to 1 significant figure)`
-        : `Rounding each number to 1 significant figure — accept any answer from ${lo} to ${hi} (e.g. ${aCandidates[0]} × ${bCandidates[0]} = ${aCandidates[0] * bCandidates[0]})`,
+        : `Rounding each number to 1 significant figure: accept any answer from ${lo} to ${hi} (e.g. ${aCandidates[0]} × ${bCandidates[0]} = ${aCandidates[0] * bCandidates[0]})`,
     };
   },
 };
@@ -2435,7 +2477,7 @@ SUBTOPIC_BANK["fmp-hcf-lcm"] = {
 
 /* Powers & Roots */
 SUBTOPIC_BANK["powers-laws-multiply"] = {
-  topic: "Powers & Roots", title: "Laws of indices — multiplying and dividing powers", marks: 2,
+  topic: "Powers & Roots", title: "Laws of indices: multiplying and dividing powers", marks: 2,
   build(rng) {
     const base = pick(rng, ["a", "b", "x", "y"]);
     const p = seededInt(rng, 2, 9), q = seededInt(rng, 2, 9), r = seededInt(rng, 1, 4);
@@ -2659,7 +2701,7 @@ SUBTOPIC_BANK["bounds-accuracy"] = {
 
 /* Week 5: Direct/Inverse Proportion, Applied Proportion */
 SUBTOPIC_BANK["direct-proportion"] = {
-  topic: "Proportion", title: "Direct proportion — find k and use it", marks: 3,
+  topic: "Proportion", title: "Direct proportion: find k and use it", marks: 3,
   build(rng) {
     const k = seededInt(rng, 2, 8);
     const x1 = seededInt(rng, 2, 6);
@@ -2672,7 +2714,7 @@ SUBTOPIC_BANK["direct-proportion"] = {
   },
 };
 SUBTOPIC_BANK["inverse-proportion"] = {
-  topic: "Proportion", title: "Inverse proportion — find k and use it", marks: 3,
+  topic: "Proportion", title: "Inverse proportion: find k and use it", marks: 3,
   build(rng) {
     const x1 = seededInt(rng, 2, 8);
     let x2;
@@ -2703,7 +2745,7 @@ SUBTOPIC_BANK["applied-proportion-graph"] = {
 
 /* Week 6: Sine Rule, Cosine Rule, Area Rule */
 SUBTOPIC_BANK["sine-rule-side"] = {
-  topic: "Non-Right Trigonometry", title: "Sine rule — find a missing side", marks: 3,
+  topic: "Non-Right Trigonometry", title: "Sine rule: find a missing side", marks: 3,
   build(rng) {
     const A = seededInt(rng, 30, 70), B = seededInt(rng, 40, 90);
     const a = seededInt(rng, 6, 15);
@@ -2725,7 +2767,7 @@ SUBTOPIC_BANK["sine-rule-side"] = {
   },
 };
 SUBTOPIC_BANK["sine-rule-angle"] = {
-  topic: "Non-Right Trigonometry", title: "Sine rule — find a missing angle", marks: 3,
+  topic: "Non-Right Trigonometry", title: "Sine rule: find a missing angle", marks: 3,
   build(rng) {
     let A, a, b, sinB;
     do {
@@ -2751,7 +2793,7 @@ SUBTOPIC_BANK["sine-rule-angle"] = {
   },
 };
 SUBTOPIC_BANK["cosine-rule-side"] = {
-  topic: "Non-Right Trigonometry", title: "Cosine rule — find a missing side", marks: 3,
+  topic: "Non-Right Trigonometry", title: "Cosine rule: find a missing side", marks: 3,
   build(rng) {
     const b = seededInt(rng, 6, 14), c = seededInt(rng, 6, 14);
     const A = seededInt(rng, 40, 110);
@@ -2774,7 +2816,7 @@ SUBTOPIC_BANK["cosine-rule-side"] = {
   },
 };
 SUBTOPIC_BANK["cosine-rule-angle"] = {
-  topic: "Non-Right Trigonometry", title: "Cosine rule — find a missing angle", marks: 3,
+  topic: "Non-Right Trigonometry", title: "Cosine rule: find a missing angle", marks: 3,
   build(rng) {
     let a, b, c, cosA;
     do {
@@ -2886,7 +2928,7 @@ SUBTOPIC_BANK["circle-theorem-tangent-kite"] = {
   },
 };
 SUBTOPIC_BANK["circle-theorem-cyclic-quadrilateral"] = {
-  topic: "Circle Theorems", title: "Cyclic quadrilateral — opposite angles", marks: 2,
+  topic: "Circle Theorems", title: "Cyclic quadrilateral: opposite angles", marks: 2,
   build(rng) {
     const given = seededInt(rng, 65, 115);
     const other = 180 - given;
@@ -2934,7 +2976,7 @@ SUBTOPIC_BANK["congruence-criteria"] = {
     const given = c.parts(rng);
     return {
       prompt: `Triangle ABC is congruent to triangle DEF. ${given} State which condition (SSS, SAS, ASA or RHS) proves this.`,
-      answer: `${c.code} — ${c.desc}`,
+      answer: `${c.code}: ${c.desc}`,
     };
   },
 };
@@ -2949,8 +2991,8 @@ SUBTOPIC_BANK["similar-shapes-identify"] = {
     return {
       prompt: `Rectangle A has width ${w1} cm and height ${h1} cm. Rectangle B has width ${w2} cm and height ${h2} cm. Are rectangles A and B similar? Give a reason.`,
       answer: isSimilar
-        ? `${w2}/${w1} = ${k} and ${h2}/${h1} = ${k} — the ratios are equal, so yes, they are similar.`
-        : `${w2}/${w1} = ${k} but ${h2}/${h1} = ${(h2 / h1).toFixed(2)} — the ratios are different, so no, they are not similar.`,
+        ? `${w2}/${w1} = ${k} and ${h2}/${h1} = ${k}; the ratios are equal, so yes, they are similar.`
+        : `${w2}/${w1} = ${k} but ${h2}/${h1} = ${(h2 / h1).toFixed(2)}; the ratios are different, so no, they are not similar.`,
     };
   },
 };
@@ -3126,7 +3168,7 @@ SUBTOPIC_BANK["vectors-column-arithmetic"] = {
   },
 };
 SUBTOPIC_BANK["vectors-route-midpoint"] = {
-  topic: "Vectors", title: "Vector routes — dividing a line in a ratio", marks: 3,
+  topic: "Vectors", title: "Vector routes: dividing a line in a ratio", marks: 3,
   build(rng) {
     const m = seededInt(rng, 1, 3), n = seededInt(rng, 1, 3);
     return {
@@ -3142,7 +3184,7 @@ SUBTOPIC_BANK["vectors-parallel-proof"] = {
     const k = seededInt(rng, 2, 4);
     return {
       prompt: `OA = ${p}a + ${q}b and OC = ${p * k}a + ${q * k}b. Show that OA and OC are parallel.`,
-      answer: `OC = ${k}(${p}a + ${q}b) = ${k} × OA, so OC is a scalar multiple of OA — the vectors are parallel.`,
+      answer: `OC = ${k}(${p}a + ${q}b) = ${k} × OA, so OC is a scalar multiple of OA; the vectors are parallel.`,
     };
   },
 };
@@ -4679,7 +4721,7 @@ SUBTOPIC_BANK["geometric-notation-naming"] = {
     return {
       prompt: `In the diagram, name the angle marked with the arc using correct three-letter notation.`,
       render: <NotationAngleSVG labels={[p1, vertex, p2]} />,
-      answer: `∠${p1}${vertex}${p2} (the middle letter, ${vertex}, must be the vertex — ∠${p2}${vertex}${p1} is equally correct)`,
+      answer: `∠${p1}${vertex}${p2} (the middle letter, ${vertex}, must be the vertex; ∠${p2}${vertex}${p1} is equally correct)`,
     };
   },
 };
@@ -6909,12 +6951,12 @@ SUBTOPIC_BANK["number-properties-prime-or-composite"] = {
     if (isPrimeCase) {
       const primes = [37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103];
       const p = pick(rng, primes);
-      return { prompt: `Is ${p} a prime number? Explain your answer.`, answer: `Yes — ${p} has no factors other than 1 and itself.` };
+      return { prompt: `Is ${p} a prime number? Explain your answer.`, answer: `Yes, ${p} has no factors other than 1 and itself.` };
     }
     const item = pick(rng, pool);
     return {
       prompt: `Is ${item.n} a prime number? Explain your answer.`,
-      answer: `No — ${item.n} = ${item.factor} × ${item.n / item.factor}, so it has factors other than 1 and itself.`,
+      answer: `No, ${item.n} = ${item.factor} × ${item.n / item.factor}, so it has factors other than 1 and itself.`,
     };
   },
 };
@@ -10565,7 +10607,7 @@ SUBTOPIC_BANK["vectors-column-arithmetic"] = {
   },
 };
 SUBTOPIC_BANK["vectors-route-midpoint"] = {
-  topic: "Vectors", title: "Vector routes — dividing a line in a ratio", marks: 3,
+  topic: "Vectors", title: "Vector routes: dividing a line in a ratio", marks: 3,
   build(rng) {
     const m = seededInt(rng, 1, 3), n = seededInt(rng, 1, 3);
     return {
@@ -10584,7 +10626,7 @@ SUBTOPIC_BANK["vectors-parallel-proof"] = {
     return {
       prompt: `a and b are shown on the diagram. OA = ${p}a + ${q}b and OC = ${p * k}a + ${q * k}b. Show that OA and OC are parallel.`,
       render: <VectorLatticeSVG p={p} q={q} k={k} />, accurateDiagram: true,
-      answer: `OC = ${k}(${p}a + ${q}b) = ${k} × OA, so OC is a scalar multiple of OA — the vectors are parallel.`,
+      answer: `OC = ${k}(${p}a + ${q}b) = ${k} × OA, so OC is a scalar multiple of OA; the vectors are parallel.`,
       answerRender: <VectorLatticeSVG p={p} q={q} k={k} showLine />,
     };
   },
@@ -11119,10 +11161,10 @@ SUBTOPIC_BANK["number-properties-prime-or-composite"] = {
     const composites = [{ n: 33, f: 3 }, { n: 39, f: 3 }, { n: 49, f: 7 }, { n: 51, f: 3 }, { n: 55, f: 5 }, { n: 57, f: 3 }, { n: 63, f: 7 }, { n: 65, f: 5 }, { n: 69, f: 3 }];
     if (pick(rng, [true, false])) {
       const p = pick(rng, primes);
-      return { prompt: `Is ${p} a prime number? Explain your answer.`, answer: `Yes — ${p} is not divisible by 2, 3, 5 or 7, so its only factors are 1 and itself.` };
+      return { prompt: `Is ${p} a prime number? Explain your answer.`, answer: `Yes, ${p} is not divisible by 2, 3, 5 or 7, so its only factors are 1 and itself.` };
     }
     const c = pick(rng, composites);
-    return { prompt: `Is ${c.n} a prime number? Explain your answer.`, answer: `No — ${c.n} = ${c.f} × ${c.n / c.f}, so it has factors other than 1 and itself.` };
+    return { prompt: `Is ${c.n} a prime number? Explain your answer.`, answer: `No, ${c.n} = ${c.f} × ${c.n / c.f}, so it has factors other than 1 and itself.` };
   },
 };
 
@@ -13571,7 +13613,7 @@ function parseQuizCode(input) {
   if (legacy) {
     const data = decodeLegacyQuizCode(legacy[0].replace(/[-,~]+$/, ""));
     if (data) return { ok: true, data };
-    return { ok: false, message: "That older-style code looks incomplete — copy it again in full." };
+    return { ok: false, message: "That older-style code looks incomplete. Copy it again in full." };
   }
   const tokens = src.split(/\s+/).filter(Boolean);
   const candidates = [src];
@@ -14303,9 +14345,9 @@ function weekIsThisWeek(k, now = new Date()) {
 }
 function weekShort(k) {
   const m = /\(W\/B (\d\d\/\d\d)\/\d\d\)\s*—\s*(.*)$/.exec(k);
-  return m ? `W/B ${m[1]} — ${m[2]}` : k;
+  return m ? `W/B ${m[1]}: ${m[2]}` : k.replace(" — ", ": ");
 }
-const weekFull = (k) => k.replace(/\s*\(W\/B[^)]*\)/, "");
+const weekFull = (k) => k.replace(/\s*\(W\/B[^)]*\)/, "").replace(" — ", ": ");
 
 // A collapsed-by-default card, so the sidebar stays short.
 // A question's diagram, hard against the LEFT edge of its card so the right-hand
@@ -14667,7 +14709,7 @@ export default function QuizEngine() {
         const make = (sb, nb) => {
           const rng = mulberry32((structBase + sb * 7919) >>> 0);
           rng.n = mulberry32((seedOf(v) + nb * 31337) >>> 0);
-          q = { ...SUBTOPIC_BANK[id].build(rng), marks: SUBTOPIC_BANK[id].marks, sid: id };
+          q = tidyQuestion({ ...SUBTOPIC_BANK[id].build(rng), marks: SUBTOPIC_BANK[id].marks, sid: id });
           sig = questionSig(q);
           asig = answerKey(q);
         };
@@ -15131,6 +15173,14 @@ export default function QuizEngine() {
   // handle flips draggingIndex on, which a useEffect below turns into
   // window-level pointermove/pointerup listeners for the duration of the
   // drag — window listeners see every pointer event regardless of which
+  // Keyboard / touch alternative to dragging: swap a question with the one above (-1) or below (+1).
+  const orderPos = (index) => orderedVisibleQuestions.findIndex((v) => v.index === index);
+  const stepQuestion = (index, delta) => {
+    const pos = orderPos(index);
+    const target = orderedVisibleQuestions[pos + delta];
+    if (pos < 0 || !target) return;
+    moveQuestion(index, target.index);
+  };
   // element is under the cursor, so no capture is needed. Each move then
   // uses document.elementFromPoint to find whichever question card the
   // pointer is currently over, via a data-qindex attribute on its container.
@@ -15276,7 +15326,7 @@ export default function QuizEngine() {
   };
   const copyText = (text, label) => {
     const showResult = (ok) => {
-      setCopyFlash(ok ? label : "Copy failed — select and copy manually.");
+      setCopyFlash(ok ? label : "Copy failed. Select and copy manually.");
       setTimeout(() => setCopyFlash(""), 1500);
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -15366,7 +15416,7 @@ export default function QuizEngine() {
   // Called as a plain function (not <QuestionBlock/>): it is defined inside the component, so as a
   // component type it would be new on every render and React would rebuild every card each time,
   // which made the page jump to the top when a question near the bottom was changed.
-  function QuestionBlock({ q, number, onRegenerate, onDelete, handleProps, cardProps, isDragging, isDragOver, forceShowAnswers }) {
+  function QuestionBlock({ q, number, onRegenerate, onDelete, onMoveUp, onMoveDown, handleProps, cardProps, isDragging, isDragOver, forceShowAnswers }) {
     // forceShowAnswers lets the "Save all versions as PDF" view show a
     // different mark-scheme visibility per version (see savingAllVersionsPdf
     // below) independent of the global Show/Hide mark scheme toggle.
@@ -15392,7 +15442,7 @@ export default function QuizEngine() {
           <span
             {...handleProps}
             className="no-print"
-            title={locked ? "Unlock the quiz first to reorder questions" : "Drag to reorder this question"}
+            aria-label="Drag handle" title={locked ? "Unlock the quiz first to reorder questions" : "Drag to reorder this question (or use the arrow buttons)"}
             style={{ ...handleProps.style, cursor: locked ? "not-allowed" : "grab", color: "var(--paper-muted)", fontSize: 13, lineHeight: "16px", padding: "0 2px", userSelect: "none", alignSelf: "flex-start", opacity: locked ? 0.4 : 1 }}
           >
             ⠿
@@ -15402,9 +15452,37 @@ export default function QuizEngine() {
           {sparxCodeFor(q.sid) && (
             <span className="qe-sparx" title="Sparx Maths topic code" style={{ alignSelf: "flex-start", fontSize: 9, lineHeight: "14px", color: "var(--paper-muted)", border: "1px solid var(--paper-line)", borderRadius: 3, padding: "0 4px", whiteSpace: "nowrap" }}>{sparxCodeFor(q.sid)}</span>
           )}
+          {(onMoveUp || onMoveDown) && (
+            <>
+              <button
+                type="button"
+                onClick={onMoveUp}
+                disabled={locked || !onMoveUp}
+                className="no-print qe-mini"
+                aria-label={`Move question ${number} up`}
+                title={locked ? "Unlock the quiz first to reorder questions" : "Move this question up"}
+                style={{ alignSelf: "flex-start" }}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                onClick={onMoveDown}
+                disabled={locked || !onMoveDown}
+                className="no-print qe-mini"
+                aria-label={`Move question ${number} down`}
+                title={locked ? "Unlock the quiz first to reorder questions" : "Move this question down"}
+                style={{ alignSelf: "flex-start" }}
+              >
+                ↓
+              </button>
+            </>
+          )}
           <button
+            type="button"
             onClick={onRegenerate}
             disabled={locked}
+            aria-label={`Regenerate question ${number}`}
             className="no-print qe-mini"
             title={locked ? "Unlock the quiz first to regenerate this question" : "Regenerate just this question"}
             style={{ alignSelf: "flex-start" }}
@@ -15412,8 +15490,10 @@ export default function QuizEngine() {
             ↻
           </button>
           <button
+            type="button"
             onClick={onDelete}
             disabled={locked}
+            aria-label={`Delete question ${number}`}
             className="no-print qe-mini danger"
             title={locked ? "Unlock the quiz first to delete this question" : "Remove just this question from the quiz"}
             style={{ alignSelf: "flex-start" }}
@@ -15479,7 +15559,7 @@ export default function QuizEngine() {
             {(locked || activeShort) && (
               activeShort
                 ? <div style={{ marginLeft: "auto", fontFamily: "monospace", fontSize: 14, fontWeight: 700, letterSpacing: ".1em", color: "var(--paper-ink)" }}>Code: {activeShort}</div>
-                : <div style={{ marginLeft: "auto", fontFamily: "monospace", fontSize: 11, color: "var(--paper-muted)", wordBreak: "break-all", maxWidth: "100%" }}>Code: {currentCode || "—"}</div>
+                : <div style={{ marginLeft: "auto", fontFamily: "monospace", fontSize: 11, color: "var(--paper-muted)", wordBreak: "break-all", maxWidth: "100%" }}>Code: {currentCode || "none"}</div>
             )}
           </div>
         )}
@@ -15487,13 +15567,13 @@ export default function QuizEngine() {
         {orderedForVersion.length === 0 && pageIdx === 0 && (
           <div style={{ fontSize: 13, color: "var(--paper-muted)" }}>
             {versionData.questions.length > 0
-              ? "Every question has been deleted from this quiz — untick and re-tick a subtopic, or generate new numbers, to start over."
+              ? "Every question has been deleted from this quiz. Untick and re-tick a subtopic, or generate new numbers, to start over."
               : lengthMode === "custom"
-              ? "Tick one or more subtopics below to build your quiz — use the +/− next to a ticked topic to include it more than once."
+              ? "Tick one or more subtopics below to build your quiz. Use the +/− next to a ticked topic to include it more than once."
               : lengthMode === "weekly"
-              ? `Tick subtopics below to build your weekly quiz — use the +/− next to a ticked topic for extra copies. Printing unlocks once you reach ${quizLength} questions.`
+              ? `Tick subtopics below to build your weekly quiz. Use the +/− next to a ticked topic for extra copies. Printing unlocks once you reach ${quizLength} questions.`
               : practiceMode === "blocked"
-              ? `Select 1 subtopic — it repeats ${quizLength} times with fresh numbers each round (blocked practice).`
+              ? `Select 1 subtopic. It repeats ${quizLength} times with fresh numbers each round (blocked practice).`
               : `Select up to ${quizLength} subtopics to build a ${quizLength}-question quiz (interleaved practice).`}
           </div>
         )}
@@ -15512,6 +15592,8 @@ export default function QuizEngine() {
                     number: displayNumber,
                     onRegenerate: interactive ? () => regenerateQuestion(index) : undefined,
                     onDelete: interactive ? () => deleteQuestion(index) : undefined,
+                    onMoveUp: interactive && orderPos(index) > 0 ? () => stepQuestion(index, -1) : undefined,
+                    onMoveDown: interactive && orderPos(index) < orderedVisibleQuestions.length - 1 ? () => stepQuestion(index, 1) : undefined,
                     handleProps,
                     cardProps,
                     isDragging,
@@ -15710,7 +15792,7 @@ export default function QuizEngine() {
       <div className="donow-fullscreen qe-full">
         <div className="no-print qe-full-head">
           <div className="qe-full-title">
-            Do Now — {customLabel ? customLabel : `${schemeKey} · ${weekKey.split("—")[0].trim()}`} · {active.id}
+            Do Now: {customLabel ? customLabel : `${schemeKey} · ${weekKey.split("—")[0].trim()}`} · {active.id}
           </div>
           <div className="qe-row">
             <button onClick={() => setShowAnswers((s) => !s)} className={btnCls({ active: showAnswers, tone: "ok" })}>
@@ -15749,13 +15831,15 @@ export default function QuizEngine() {
                 <span
                   {...handleProps}
                   className="no-print"
-                  title={locked ? "Unlock the quiz first to reorder questions" : "Drag to reorder this question"}
+                  aria-label="Drag handle" title={locked ? "Unlock the quiz first to reorder questions" : "Drag to reorder this question (or use the arrow buttons)"}
                   style={{ ...handleProps.style, cursor: locked ? "not-allowed" : "grab", color: "var(--muted)", fontSize: 16, userSelect: "none", opacity: locked ? 0.4 : 1 }}
                 >
                   ⠿
                 </span>
                 <strong>{i + 1}.</strong>
                 <div style={{ flex: 1 }}>{mathify(q.prompt)}</div>
+                <button type="button" className="no-print qe-mini" disabled={locked || i === 0} onClick={() => stepQuestion(index, -1)} aria-label={`Move question ${i + 1} up`} title="Move this question up" style={{ alignSelf: "flex-start" }}>↑</button>
+                <button type="button" className="no-print qe-mini" disabled={locked || i === orderedVisibleQuestions.length - 1} onClick={() => stepQuestion(index, 1)} aria-label={`Move question ${i + 1} down`} title="Move this question down" style={{ alignSelf: "flex-start" }}>↓</button>
                 {sparxCodeFor(q.sid) && (
                   <span className="qe-sparx" title="Sparx Maths topic code" style={{ alignSelf: "flex-start", fontSize: "clamp(11px, 1.2vw, 15px)", color: "var(--muted)", border: "1px solid var(--line)", borderRadius: 4, padding: "0 6px", whiteSpace: "nowrap" }}>{sparxCodeFor(q.sid)}</span>
                 )}
@@ -15912,8 +15996,8 @@ export default function QuizEngine() {
 
               <span className="qe-label">Quiz</span>
               <div className="qe-seg" style={{ opacity: locked ? 0.5 : 1 }}>
-                <button disabled={locked} onClick={() => setQuizLengthSafe(4, "donow")} className={btnCls({ active: lengthMode === "donow" })} title="4 questions — fits a Do Now, one A4 side">Do Now · 4</button>
-                <button disabled={locked} onClick={() => setQuizLengthSafe(6, "weekly")} className={btnCls({ active: lengthMode === "weekly" })} title="6 questions — a weekly quiz, three per printed page">Weekly · 6</button>
+                <button disabled={locked} onClick={() => setQuizLengthSafe(4, "donow")} className={btnCls({ active: lengthMode === "donow" })} title="4 questions. Fits a Do Now, one A4 side">Do Now · 4</button>
+                <button disabled={locked} onClick={() => setQuizLengthSafe(6, "weekly")} className={btnCls({ active: lengthMode === "weekly" })} title="6 questions. A weekly quiz, three per printed page">Weekly · 6</button>
                 <button disabled={locked} onClick={switchToCustomMode} className={btnCls({ active: lengthMode === "custom" })} title="Build any size quiz you want from the topics you choose">Custom</button>
               </div>
               {(lengthMode === "custom" || lengthMode === "weekly") && (
@@ -15958,7 +16042,7 @@ export default function QuizEngine() {
                   title={
                     printBlocked
                       ? `Pick ${quizLength - selected.length} more question${quizLength - selected.length === 1 ? "" : "s"} before saving (${selected.length}/${quizLength})`
-                      : "Opens the print dialog with all 3 versions together — Do Now with no mark scheme, Revision with the mark scheme, Real Quiz with no mark scheme. Choose \"Save as PDF\" as the destination."
+                      : "Opens the print dialog with all 3 versions together. Do Now with no mark scheme, Revision with the mark scheme, Real Quiz with no mark scheme. Choose \"Save as PDF\" as the destination."
                   }
                 >
                   {savingAllVersionsPdf ? "Preparing…" : "💾 PDF, all versions"}
@@ -16062,7 +16146,7 @@ export default function QuizEngine() {
                                       if (subIds.length === 0) {
                                         return (
                                           <div key={g} className="qe-tree-empty">
-                                            {g} — not yet added
+                                            {g}. Not yet added
                                           </div>
                                         );
                                       }
@@ -16160,7 +16244,7 @@ export default function QuizEngine() {
 
               <span className="qe-label">Practice mode</span>
               <div className="qe-seg" style={{ opacity: locked ? 0.5 : 1 }}>
-                <button disabled={locked} onClick={() => setPracticeModeSafe("interleaved")} className={btnCls({ active: practiceMode === "interleaved" })} title="Mix several skills — students must choose the method">Mixed skills</button>
+                <button disabled={locked} onClick={() => setPracticeModeSafe("interleaved")} className={btnCls({ active: practiceMode === "interleaved" })} title="Mix several skills. Students must choose the method">Mixed skills</button>
                 <button disabled={locked} onClick={() => setPracticeModeSafe("blocked")} className={btnCls({ active: practiceMode === "blocked" })} title="Repeat one skill so the method is fixed">One skill</button>
               </div>
 
@@ -16170,12 +16254,12 @@ export default function QuizEngine() {
                 className={btnCls({ active: locked, tone: "warn", block: true })}
                 style={{ marginTop: 12 }}
               >
-                {locked ? "🔒 Quiz frozen — click to unfreeze" : "🔓 Freeze quiz"}
+                {locked ? "🔒 Quiz frozen. Click to unfreeze" : "🔓 Freeze quiz"}
               </button>
               {lengthMode === "donow" && (
                 <button
                   onClick={() => setFullScreenDoNow(true)}
-                  title="Project the 4 questions as a full-screen 2x2 grid — still prints cleanly as one page for the teacher"
+                  title="Project the 4 questions as a full-screen 2x2 grid. Still prints cleanly as one page for the teacher"
                   className={btnCls({ block: true })}
                   style={{ marginTop: 8 }}
                 >
@@ -16461,9 +16545,21 @@ html,body{background:var(--bg)}
 .qe-ver-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:10px}
 .qe-ver-title{font:800 2.4rem/1 var(--display);letter-spacing:.05em;text-transform:uppercase;color:var(--paper-ink)}
 .qe-ver-sub{font:400 .78rem/1.2 var(--body);color:var(--paper-muted);text-align:right}
-.qe-mini{border:1px solid var(--paper-line);background:var(--paper-tool-bg);color:var(--paper-muted);border-radius:5px;font-size:10px;padding:0 5px;cursor:pointer}
+.qe-mini{border:1px solid var(--paper-line);background:var(--paper-tool-bg);color:var(--paper-muted);border-radius:5px;font-size:12px;padding:0 6px;cursor:pointer}
 .qe-mini.danger{border-color:var(--paper-danger);background:var(--paper-danger-bg);color:var(--paper-danger)}
 .qe-mini:disabled{opacity:.4;cursor:not-allowed}
+/* Touch screens: every control gets a 44 px hit area (Apple / WCAG target size). Mouse and keyboard users keep
+   the compact sizes, and print is untouched (screen only). */
+@media screen and (pointer: coarse){
+  .qe-btn,.qe-btn.sm{min-height:44px;min-width:44px;flex-shrink:0;padding-left:14px;padding-right:14px;font-size:.9rem}
+  .qe-field{min-height:44px;font-size:16px}
+  .qe-field.qe-num{min-width:60px}
+  .qe-step{width:44px;height:44px;font-size:1.1rem}
+  .qe-step-n{min-width:24px}
+  .qe-mini{min-width:44px;min-height:44px;font-size:16px;padding:0 10px}
+  .qe-fold-head,.qe-tree-row{min-height:44px}
+  input[type="checkbox"],input[type="radio"]{width:24px;height:24px}
+}
 .quiz-question{font-family:"Atkinson Hyperlegible",Arial,Helvetica,sans-serif}
 .qe-ms{background:var(--paper-ok-bg);border:1px solid var(--paper-ok-line);border-radius:3px;padding:4px 7px;font-size:12.5px;margin-top:4px;overflow:auto}
 .qe-ms strong{color:var(--paper-ok)}

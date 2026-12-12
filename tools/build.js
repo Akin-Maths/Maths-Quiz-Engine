@@ -18,6 +18,9 @@
 //
 //   node tools/build.js --check
 //
+// The script now writes the WHOLE page (htmlShell below) with the app precompiled to plain JavaScript, so
+// Babel Standalone is no longer loaded.
+//
 // Requires @babel/core and @babel/preset-react — see tools/package.json
 // (run `npm install` inside tools/ once).
 const fs = require("fs");
@@ -66,19 +69,63 @@ function main() {
     return;
   }
 
-  if (!fs.existsSync(HTML_PATH)) {
-    console.error(`Can't find ${HTML_PATH}`);
+  // Precompile: the browser gets plain JavaScript (no Babel Standalone download, no in-browser compile of the
+  // ~800 KB source on every page load), so the page appears quickly even on a slow school laptop.
+  const babel = require("@babel/core");
+  const compiled = babel.transformSync(transformed, { presets: ["@babel/preset-react"], filename: "QuizEngine.jsx", compact: true, comments: false }).code;
+  if (/<\/script/i.test(compiled)) {
+    console.error("The compiled code contains a closing script tag, which would end the page's script early.");
     process.exit(1);
   }
-  const html = fs.readFileSync(HTML_PATH, "utf8");
-  const pattern = /(<script type="text\/babel" data-presets="react">\n)[\s\S]*?(\n\s*<\/script>)/;
-  if (!pattern.test(html)) {
-    console.error(`Could not find the <script type="text/babel"> block in ${path.basename(HTML_PATH)} — is this the right file?`);
-    process.exit(1);
-  }
-  const newHtml = html.replace(pattern, (_m, open, close) => open + transformed + close);
-  fs.writeFileSync(HTML_PATH, newHtml);
-  console.log(`Rebuilt ${path.relative(ROOT, HTML_PATH)} from ${path.relative(ROOT, JSX_PATH)}.`);
+  fs.writeFileSync(HTML_PATH, htmlShell(compiled));
+  console.log(`Rebuilt ${path.relative(ROOT, HTML_PATH)} from ${path.relative(ROOT, JSX_PATH)} (precompiled, ${Math.round(compiled.length / 1024)} KB of script).`);
+}
+
+// The whole page apart from the compiled app. React and ReactDOM still come from the CDN. #loading is shown until
+// the app mounts (React replaces the contents of #root), and the watchdog turns a stuck page into a readable
+// message instead of a blank screen.
+function htmlShell(compiled) {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Quiz Templating Engine</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; background: #e9e9e4; }
+  #root { min-height: 100vh; }
+  #loading { font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; color: #444; padding: 48px 24px; text-align: center; font-size: 16px; }
+  #err-box { display:none; font-family: monospace; padding: 20px; color: #b00; white-space: pre-wrap; background: #fff; border: 2px solid #b00; margin: 20px; max-width: 900px; }
+</style>
+</head>
+<body>
+<div id="root"><div id="loading" role="status">Loading the quiz engine&hellip;</div></div>
+<div id="err-box"></div>
+<script>
+  window.__lastErr = '';
+  window.addEventListener('error', function(ev) {
+    window.__lastErr = (ev.error && ev.error.stack) || ev.message || 'unknown error';
+    var box = document.getElementById('err-box');
+    box.style.display = 'block';
+    box.textContent = 'Script error caught:\\n\\n' + window.__lastErr;
+  });
+  setTimeout(function() {
+    var stuck = document.getElementById('loading');
+    if (stuck && !window.__lastErr) {
+      var box = document.getElementById('err-box');
+      box.style.display = 'block';
+      box.textContent = 'The quiz engine did not start. React is loaded from cdnjs.cloudflare.com, which your network may be blocking.';
+    }
+  }, 8000);
+</script>
+<script>
+${compiled}
+</script>
+</body>
+</html>
+`;
 }
 
 main();
